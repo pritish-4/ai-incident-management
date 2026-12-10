@@ -1,0 +1,73 @@
+# Incident Management System and Checkout Demo
+
+## Project goal
+
+Build a production-oriented incident management platform as a backend portfolio project, with a possible internal pitch later. First deliver the incident workflow end to end with deterministic rules. Then add an agent that helps investigate incidents using evidence from multiple services. A separate checkout application supplies realistic traffic, concurrency, and failures for the incident platform to monitor.
+
+The first release runs locally on Windows with IntelliJ IDEA Community Edition and no Docker access. Use Java 21, Spring Boot, Maven, MySQL, and independently running services. Use React for the incident UI and Kafka where asynchronous delivery is useful. Keycloak is already running locally. Prometheus and Alertmanager both passed their Windows executable version checks. Scraping and webhook delivery still need to be configured and tested.
+
+## Target architecture
+
+```mermaid
+flowchart LR
+    Client[Checkout client] --> Orders[Orders Service]
+    Orders --> Inventory[Inventory Service]
+    Orders --> Payments[Simulated Payments Service]
+    Orders -. metrics .-> Prometheus
+    Inventory -. metrics .-> Prometheus
+    Payments -. metrics .-> Prometheus
+    Prometheus --> Alertmanager
+    Alertmanager -->|Webhook| Alerts[Alert Service]
+    UI[React incident UI] --> Alerts
+    UI --> Incidents[Incident Service]
+    UI -->|Login| Keycloak
+    Alerts <-->|Alert to incident linkage| Incidents
+    Alerts -->|Alert events| Kafka
+    Incidents -->|Incident events| Kafka
+    Kafka --> Notifications[Notification Service]
+    Notifications --> Inbox[Local email inbox]
+```
+
+| Component | Responsibility |
+|---|---|
+| Orders | Own orders, checkout request idempotency, order states, and coordination across Inventory and Payments. |
+| Inventory | Own stock per product and reservations. Use MySQL transactions to prevent overselling. |
+| Payments | Simulate authorization, decline, and timeout. Persist outcomes and support idempotent retries and authorization voids. Use fictional payment data. |
+| Alert Service | Receive Alertmanager webhooks, deduplicate notifications, and manage alert acknowledgement and linkage to incidents. |
+| Incident Service | Own incident lifecycle, severity, impact, assigned team, commander escalation, tasks, and the audit timeline. |
+| Notification Service | Consume events and deliver simulated email. Track attempts and retry failures independently of interactive requests. |
+| React and Keycloak | Provide engineer and commander views of the same incident and timeline. Use real login. Enforce permissions in the backend APIs. |
+
+Each service owns its data. HTTP serves interactive operations and checkout service calls. Kafka serves work such as notification delivery that can happen after the original operation completes. A transactional outbox is a candidate for events that must survive the database-to-broker failure gap. On-call schedules, collaboration across teams on an incident, and real email delivery are later extensions. Mailpit is a proposed local inbox.
+
+## Checkout workflow
+
+1. The client submits a checkout with an idempotency key. Orders persists a pending order and the work needed to resume processing, then returns HTTP 202 with an order ID and a status URL.
+2. The client polls the status URL while a background worker in Orders reserves inventory, requests payment authorization, and commits stock before marking the order confirmed.
+3. If payment is declined, Orders releases the reservation and cancels the order. A timeout leaves the payment outcome unknown. Orders checks the original attempt or retries using the same key. If stock cannot be committed after authorization, Orders voids the authorization.
+4. Demonstrate two customers competing for the last unit and a payment authorization that succeeds before the caller times out. Verify stock and payment outcomes after a retry.
+
+This is the agreed direction for a real checkout with separate Orders, Inventory, and Payments services. The background workflow, expiration policy, and recovery scheduling still need detailed design.
+
+## Incident workflow
+
+1. Prometheus detects checkout symptoms such as elevated error rate, latency, or dependency failures. Alertmanager groups notifications and sends them to the Alert Service.
+2. Notify the engineer first. The engineer acknowledges and triages the alert, then dismisses it, links it to an existing incident, or explicitly declares a new incident. Support manual declaration for issues reported outside monitoring.
+3. Assign the incident to one team. The system recommends a commander based on a combination of severity, customer impact, duration, and related alerts. It shows the reason and records the engineer's approval or dismissal. Thresholds and recipient routing without an on-call schedule are open design decisions.
+4. For a serious incident, the commander coordinates the response, assigns tasks and tracks impact. Engineers investigate, record evidence, apply mitigations, and verify recovery. The shared timeline records the decisions and actions.
+5. Resolve the incident after recovery has been verified. Keep email delivery asynchronous, using a simulated inbox for the local demo.
+
+## Agent after the core product
+
+Start with one investigation agent. Give it narrow read tools for the incident timeline, metrics, logs, deployments, and runbooks as those sources become available. Have it produce an evidence-backed hypothesis, state what it could not verify, and propose a next action. Keep operational changes behind operator approval. Evaluate the agent on simulated incidents with known causes and check evidence accuracy, recovery behavior, and unsupported recommendations. Framework and model selection are open.
+
+## Implementation status
+
+- [Inventory Service](inventory-service/README.md) is the first implemented component. It binds to loopback and supports `PUT /reservations/{orderId}`. The order ID is the request key. Replaying the same product and quantity returns the recorded outcome. Reusing the same ID with changed details returns a conflict.
+- Verified with a disposable MySQL 8.0.41 instance. Two concurrent requests competed for one unit, exactly one succeeded, and retry and conflict checks passed. Maven compiled the project. The test ran directly in JUnit because the offline Maven cache lacked Surefire dependencies.
+- The independent review verified a fix for credential handling in the setup documentation. Before shared deployment, add service authentication and verify a patched Connector/J release compatible with the target MySQL version. The current version falls under CVE-2026-60586.
+- Next milestone is inventory commit and release, with tests for retries and competing state transitions. Then integrate Orders and simulated Payments. The incident platform, monitoring integration, and AI layer are planned.
+
+## Handoff and upkeep
+
+Treat the source code and tests as authoritative for current behavior. When a change affects service boundaries, contracts, incident workflows, the stack, verified milestones, or open decisions, update this brief in the same task. Follow the workspace-root `AGENTS.md` for implementation, testing, separate security review, and follow-up on findings.
