@@ -63,10 +63,10 @@ Start with one investigation agent. Give it narrow read tools for the incident t
 
 ## Implementation status
 
-- [Inventory Service](inventory-service/README.md) is the first implemented component. It binds to loopback and supports `PUT /reservations/{orderId}`. The order ID is the request key. Replaying the same product and quantity returns the recorded outcome. Reusing the same ID with changed details returns a conflict.
-- Verified with a disposable MySQL 8.0.41 instance. Two concurrent requests competed for one unit, exactly one succeeded, and retry and conflict checks passed. Maven compiled the project. The test ran directly in JUnit because the offline Maven cache lacked Surefire dependencies.
+- [Inventory Service](inventory-service/README.md) is the first implemented component. It binds to loopback and supports reserve, lookup, commit, and release under `/reservations/{orderId}`. The order ID is the request key. Replaying the same product and quantity returns the current state. Commit and release are idempotent and mutually exclusive.
+- Verified with a disposable MySQL 8.0.41 instance. Four HTTP integration tests covered contention for the last unit, lookup, idempotent commit and release, and a race between commit and release. Fresh schema initialization and upgrade of an existing schema passed. Maven compiled the project. The tests ran directly in JUnit because the offline Maven cache lacked Surefire dependencies.
 - The independent review verified a fix for credential handling in the setup documentation. Before shared deployment, add service authentication and verify a patched Connector/J release compatible with the target MySQL version. The current version falls under CVE-2026-60586.
-- Next milestone is inventory commit and release, with tests for retries and competing state transitions. Then integrate Orders and simulated Payments. The incident platform, monitoring integration, and AI layer are planned.
+- Next milestone is integrating Orders and simulated Payments with the reservation lifecycle. The incident platform, monitoring integration, and AI layer are planned.
 
 ## Handoff and upkeep
 
