@@ -4,7 +4,7 @@ The first checkout milestone reserves stock by product. Open the Maven project i
 
 ## Set up MySQL
 
-Create a dedicated local schema named `checkout_inventory` and a test schema named `checkout_inventory_test`. Give your local application account permission to create tables and read and write rows in those schemas. Spring creates both tables on startup in whichever schema the instance uses.
+Create a dedicated local schema named `checkout_inventory` and a test schema named `checkout_inventory_test`. Spring creates both tables on startup. For an existing schema from the reservation milestone, it also extends the status column while preserving existing rows. The local account needs CREATE, SELECT, INSERT, and UPDATE for development. An existing table upgrade also needs ALTER. Grant DELETE to the test account for fixture cleanup.
 
 Open a local PowerShell terminal in the service directory. Prompt for the database credentials and make them available only to the running process. Keep the password out of IDE run configurations and project files.
 
@@ -38,10 +38,22 @@ Invoke-RestMethod -Method Put `
   -Body '{"productId":"c672248b-0a3a-43d6-950a-90f359c47649","quantity":1}'
 ```
 
-The order UUID is the idempotency key. A successful reservation returns HTTP 200. An unavailable product or insufficient stock returns HTTP 409 with a recorded `REJECTED` result. Retrying the same order ID and body replays its result. Changing the product or quantity for an existing ID returns HTTP 409.
+The order UUID is the idempotency key. A successful reservation returns HTTP 200. An unavailable product or insufficient stock returns HTTP 409 with a recorded `REJECTED` result. Retrying the same order ID and body returns its current state. `RESERVED` and `COMMITTED` return HTTP 200, and `RELEASED` and `REJECTED` return HTTP 409. Changing the product or quantity for an existing ID returns HTTP 409.
 
-## Run the concurrency test
+## Check the lifecycle in Postman
 
-Set `INVENTORY_TEST_DB_URL=jdbc:mysql://127.0.0.1:3306/checkout_inventory_test` before running the PowerShell block above. Replace `mvn spring-boot:run` with `mvn test` for that run. The test uses real MySQL and starts Spring Boot on a random port. It creates its own data and checks two requests for the last unit, replay of the winner, rejection of a changed request, and the final stock count. Maven skips this test when the test database URL is absent.
+Use `http://127.0.0.1:8081` and the order UUID from a successful reservation. The following requests have an empty body.
 
-The API currently supports reservation only. It is intended for loopback development while the Orders integration, reservation commit and release, and service authentication are still being designed.
+| Method and path | Expected result |
+|---|---|
+| `GET /reservations/{orderId}` | HTTP 200 with the current status, or 404 for an unknown order |
+| `PUT /reservations/{orderId}/commit` | HTTP 200 with `COMMITTED`. Stock was already deducted when reserved. |
+| `PUT /reservations/{orderId}/release` | HTTP 200 with `RELEASED`. Stock becomes available again. |
+
+Repeat the same commit or release to verify the same result. Then try the opposite action and expect HTTP 409. Use a separate reservation to try the other success path. Commit and release return HTTP 404 for an unknown order.
+
+## Run the Inventory integration tests
+
+Set `INVENTORY_TEST_DB_URL=jdbc:mysql://127.0.0.1:3306/checkout_inventory_test` before running the PowerShell block above. Replace `mvn spring-boot:run` with `mvn test` for that run. The test uses real MySQL and starts Spring Boot on a random port. It creates its own data and checks stock contention, lookup, commit and release retries, and concurrent commit and release. Maven skips this test when the test database URL is absent.
+
+The API is intended for loopback development while Orders integration and service authentication are still pending.
