@@ -45,12 +45,12 @@ public class PaymentController {
     }
 
     @GetMapping("/payments/{attemptId}")
-    ResponseEntity<PaymentService.Payment> get(@PathVariable UUID attemptId) {
+    ResponseEntity<PaymentAttempt> get(@PathVariable UUID attemptId) {
         return payment(payments.get(attemptId));
     }
 
     @PutMapping("/payments/{attemptId}/void")
-    ResponseEntity<PaymentService.Payment> voidAuthorization(@PathVariable UUID attemptId) {
+    ResponseEntity<PaymentAttempt> voidAuthorization(@PathVariable UUID attemptId) {
         return payment(payments.voidAuthorization(attemptId));
     }
 
@@ -72,7 +72,7 @@ public class PaymentController {
         return problem(HttpStatus.NOT_FOUND, "No payment exists for this attempt ID.");
     }
 
-    private ResponseEntity<PaymentService.Payment> payment(PaymentService.Payment payment) {
+    private ResponseEntity<PaymentAttempt> payment(PaymentAttempt payment) {
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(payment);
     }
 
@@ -82,5 +82,5 @@ public class PaymentController {
     }
 
     record Request(@NotNull @Positive Long amountMinor, @NotNull @Pattern(regexp = "[A-Z]{3}") String currency,
-                   @NotNull PaymentService.Scenario scenario) {}
+                   @NotNull PaymentAttempt.Scenario scenario) {}
 }
