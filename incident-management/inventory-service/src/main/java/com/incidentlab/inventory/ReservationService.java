@@ -1,32 +1,23 @@
 package com.incidentlab.inventory;
 
+import com.incidentlab.inventory.Reservation.Status;
 import java.util.UUID;
-import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 @Service
 public class ReservationService {
-    private final JdbcClient jdbc;
+    private final ReservationRepository repository;
 
-    public ReservationService(JdbcClient jdbc) {
-        this.jdbc = jdbc;
+    public ReservationService(ReservationRepository repository) {
+        this.repository = repository;
     }
 
     @Transactional
     public Reservation reserve(UUID orderId, UUID productId, int quantity) {
-        // The unique order ID serializes concurrent submissions of the same order.
-        jdbc.sql("""
-                INSERT INTO inventory_reservation (order_id, product_id, quantity, status)
-                VALUES (:orderId, :productId, :quantity, 'PENDING')
-                ON DUPLICATE KEY UPDATE order_id = order_id
-                """)
-                .param("orderId", orderId.toString())
-                .param("productId", productId.toString())
-                .param("quantity", quantity)
-                .update();
+        repository.insertPendingIfAbsent(orderId, productId, quantity);
 
-        Reservation current = load(orderId, true);
+        Reservation current = repository.findForUpdate(orderId).orElseThrow(ReservationNotFoundException::new);
 
         if (!current.productId().equals(productId) || current.quantity() != quantity) {
             throw new ReservationConflictException("This order ID already has a reservation request with different details.");
@@ -35,20 +26,13 @@ public class ReservationService {
             return current;
         }
 
-        // InnoDB locks the stock row and checks the quantity as part of the update.
-        int updated = jdbc.sql("""
-                UPDATE product_stock SET available_quantity = available_quantity - :quantity
-                WHERE product_id = :productId AND available_quantity >= :quantity
-                """)
-                .param("productId", productId.toString())
-                .param("quantity", quantity)
-                .update();
+        boolean deducted = repository.deductStockIfAvailable(productId, quantity);
 
-        return setStatus(current, updated == 1 ? Status.RESERVED : Status.REJECTED);
+        return setStatus(current, deducted ? Status.RESERVED : Status.REJECTED);
     }
 
     public Reservation get(UUID orderId) {
-        return load(orderId, false);
+        return repository.find(orderId).orElseThrow(ReservationNotFoundException::new);
     }
 
     @Transactional
@@ -62,7 +46,7 @@ public class ReservationService {
     }
 
     private Reservation finish(UUID orderId, Status target) {
-        Reservation current = load(orderId, true);
+        Reservation current = repository.findForUpdate(orderId).orElseThrow(ReservationNotFoundException::new);
         if (current.status() == target) {
             return current;
         }
@@ -72,44 +56,17 @@ public class ReservationService {
         }
         if (target == Status.RELEASED) {
             // The reservation lock prevents a second release from restoring stock again.
-            int updated = jdbc.sql("""
-                    UPDATE product_stock SET available_quantity = available_quantity + :quantity
-                    WHERE product_id = :productId
-                    """)
-                    .param("productId", current.productId().toString())
-                    .param("quantity", current.quantity())
-                    .update();
-            if (updated != 1) {
+            if (!repository.restoreStock(current.productId(), current.quantity())) {
                 throw new IllegalStateException("Stock row for reserved product is missing.");
             }
         }
         return setStatus(current, target);
     }
 
-    private Reservation load(UUID orderId, boolean lock) {
-        String sql = """
-                SELECT product_id, quantity, status
-                FROM inventory_reservation WHERE order_id = :orderId
-                """;
-        return jdbc.sql(lock ? sql + " FOR UPDATE" : sql)
-                .param("orderId", orderId.toString())
-                .query((rs, rowNum) -> new Reservation(orderId, UUID.fromString(rs.getString("product_id")),
-                        rs.getInt("quantity"), Status.valueOf(rs.getString("status"))))
-                .optional()
-                .orElseThrow(ReservationNotFoundException::new);
-    }
-
     private Reservation setStatus(Reservation current, Status status) {
-        jdbc.sql("UPDATE inventory_reservation SET status = :status WHERE order_id = :orderId")
-                .param("status", status.name())
-                .param("orderId", current.orderId().toString())
-                .update();
+        repository.updateStatus(current.orderId(), status);
         return new Reservation(current.orderId(), current.productId(), current.quantity(), status);
     }
-
-    public record Reservation(UUID orderId, UUID productId, int quantity, Status status) {}
-
-    public enum Status { PENDING, RESERVED, REJECTED, COMMITTED, RELEASED }
 
     static class ReservationConflictException extends RuntimeException {
         ReservationConflictException(String message) {
