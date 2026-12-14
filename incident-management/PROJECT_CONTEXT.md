@@ -47,7 +47,7 @@ Each service owns its data. HTTP serves interactive operations and checkout serv
 3. If payment is declined, Orders releases the reservation and cancels the order. A timeout leaves the payment outcome unknown. Orders checks the original attempt or retries using the same key. If stock cannot be committed after authorization, Orders voids the authorization.
 4. Demonstrate two customers competing for the last unit and a payment authorization that succeeds before the caller times out. Verify stock and payment outcomes after a retry.
 
-This is the agreed direction for a real checkout with separate Orders, Inventory, and Payments services. The background workflow, expiration policy, and recovery scheduling still need detailed design.
+Orders persists each checkout step and schedules retries in MySQL. Workers reclaim interrupted work and use the same order UUID for downstream retries. Reservation expiration and operator recovery remain open.
 
 ## Incident workflow
 
@@ -68,7 +68,9 @@ Start with one investigation agent. Give it narrow read tools for the incident t
 - The independent review verified a fix for credential handling in the setup documentation. Before shared deployment, add service authentication and verify a patched Connector/J release compatible with the target MySQL version. The current version falls under CVE-2026-60586.
 - [Simulated Payments Service](payments-service/README.md) binds to loopback on port 8082 and persists an outcome per attempt UUID in MySQL. It supports authorization, lookup, and void. The timeout scenario commits approval before delaying the first response. A lookup or identical retry returns the current state.
 - Maven passed all four Payments and all four Inventory HTTP integration tests against disposable MySQL 8.0.41 schemas. The Payments security review verified the fix that keeps rejected client input out of default logs and error responses.
-- Next milestone is implementing Orders to coordinate Inventory and Payments. The incident platform, monitoring integration, and AI layer are planned.
+- [Orders Service](orders-service/README.md) coordinates the local checkout on port 8083. It accepts idempotent submissions, exposes status, and drives reservation, payment authorization, inventory commit, and compensation through a durable worker.
+- Seven Orders integration tests passed with live Inventory and Payments on disposable MySQL 8.0.41 schemas. A scheduled checkout smoke test recovered from a payment timeout and confirmed one authorization and one stock deduction.
+- The checkout demo is ready for monitoring integration. The incident platform and AI layer are planned.
 
 ## Handoff and upkeep
 
