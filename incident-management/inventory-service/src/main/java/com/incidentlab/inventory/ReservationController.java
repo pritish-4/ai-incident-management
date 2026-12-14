@@ -24,7 +24,7 @@ public class ReservationController {
     }
 
     @PutMapping("/reservations/{orderId}")
-    ResponseEntity<ReservationService.Reservation> reserve(
+    ResponseEntity<Reservation> reserve(
             @PathVariable UUID orderId, @Valid @RequestBody Request request) {
         var reservation = reservations.reserve(orderId, request.productId(), request.quantity());
         HttpStatus status = switch (reservation.status()) {
@@ -35,17 +35,17 @@ public class ReservationController {
     }
 
     @GetMapping("/reservations/{orderId}")
-    ResponseEntity<ReservationService.Reservation> get(@PathVariable UUID orderId) {
+    ResponseEntity<Reservation> get(@PathVariable UUID orderId) {
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(reservations.get(orderId));
     }
 
     @PutMapping("/reservations/{orderId}/commit")
-    ReservationService.Reservation commit(@PathVariable UUID orderId) {
+    Reservation commit(@PathVariable UUID orderId) {
         return reservations.commit(orderId);
     }
 
     @PutMapping("/reservations/{orderId}/release")
-    ReservationService.Reservation release(@PathVariable UUID orderId) {
+    Reservation release(@PathVariable UUID orderId) {
         return reservations.release(orderId);
     }
 
