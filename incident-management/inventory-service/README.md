@@ -6,15 +6,20 @@ The first checkout milestone reserves stock by product. Open the Maven project i
 
 Create a dedicated local schema named `checkout_inventory` and a test schema named `checkout_inventory_test`. Spring creates both tables on startup. For an existing schema from the reservation milestone, it also extends the status column while preserving existing rows. The local account needs CREATE, SELECT, INSERT, and UPDATE for development. An existing table upgrade also needs ALTER. Grant DELETE to the test account for fixture cleanup.
 
-Open a local PowerShell terminal in the service directory. Prompt for the database credentials and make them available only to the running process. Keep the password out of IDE run configurations and project files.
+Open PowerShell or IntelliJ's Terminal at the repository root. If Maven is unavailable on PATH, uncomment the second Maven assignment and adjust the bundled Maven path to match your installation. The snippet supplies the prompted credentials to the running process.
 
 ```powershell
+cd incident-management/inventory-service
+
+$inventoryMaven = 'mvn'
+# $inventoryMaven = 'C:\Program Files\JetBrains\IntelliJ IDEA 2026.2.3\plugins\maven-plugin\lib\maven3\bin\mvn.cmd'
+
 $env:INVENTORY_DB_USER = Read-Host 'MySQL application username'
 $env:INVENTORY_DB_PASSWORD = [System.Net.NetworkCredential]::new(
     '', (Read-Host 'MySQL application password' -AsSecureString)
 ).Password
 try {
-    mvn spring-boot:run
+    & $inventoryMaven spring-boot:run
 } finally {
     Remove-Item Env:INVENTORY_DB_USER, Env:INVENTORY_DB_PASSWORD -ErrorAction SilentlyContinue
 }
@@ -54,6 +59,6 @@ Repeat the same commit or release to verify the same result. Then try the opposi
 
 ## Run the Inventory integration tests
 
-Set `INVENTORY_TEST_DB_URL=jdbc:mysql://127.0.0.1:3306/checkout_inventory_test` before running the PowerShell block above. Replace `mvn spring-boot:run` with `mvn test` for that run. The test uses real MySQL and starts Spring Boot on a random port. It creates its own data and checks stock contention, lookup, commit and release retries, and concurrent commit and release. Maven skips this test when the test database URL is absent.
+Set `INVENTORY_TEST_DB_URL=jdbc:mysql://127.0.0.1:3306/checkout_inventory_test` before running the PowerShell block above. Replace `& $inventoryMaven spring-boot:run` with `& $inventoryMaven test` for that run. The test uses real MySQL and starts Spring Boot on a random port. It creates its own data and checks stock contention, lookup, commit and release retries, and concurrent commit and release. Maven skips this test when the test database URL is absent.
 
-The API is intended for loopback development while Orders integration and service authentication are still pending.
+The API is intended for trusted loopback development. Orders uses it to reserve, commit, and release stock.
