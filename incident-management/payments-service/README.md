@@ -6,15 +6,21 @@ A standalone Java 21 Spring Boot service at `http://127.0.0.1:8082`. Use fiction
 
 In MySQL Workbench, create a dedicated `checkout_payments` schema. The service creates its table on startup. The application account needs CREATE, SELECT, INSERT, and UPDATE on that schema.
 
-Run this in PowerShell from the service directory. If using IntelliJ's bundled Maven, substitute its full `mvn.cmd` path for `mvn`.
+Open PowerShell or IntelliJ's Terminal at the repository root. If Maven is unavailable on PATH, uncomment the second Maven assignment and adjust the bundled Maven path to match your installation.
 
 ```powershell
-$env:PAYMENTS_DB_USER = Read-Host 'MySQL application username'
+cd incident-management/payments-service
+
+$paymentsMaven = 'mvn'
+# $paymentsMaven = 'C:\Program Files\JetBrains\IntelliJ IDEA 2026.2.3\plugins\maven-plugin\lib\maven3\bin\mvn.cmd'
+
+$env:PAYMENTS_DB_USER = Read-Host 'MySQL username'
 $env:PAYMENTS_DB_PASSWORD = [System.Net.NetworkCredential]::new(
-    '', (Read-Host 'MySQL application password' -AsSecureString)
+    '', (Read-Host 'MySQL password' -AsSecureString)
 ).Password
+
 try {
-    mvn spring-boot:run
+    & $paymentsMaven spring-boot:run
 } finally {
     Remove-Item Env:PAYMENTS_DB_USER, Env:PAYMENTS_DB_PASSWORD -ErrorAction SilentlyContinue
 }
@@ -46,4 +52,4 @@ Send `PUT /payments/{attemptId}/void` with an empty body. An authorized attempt 
 
 ## Run integration tests
 
-Create a separate `checkout_payments_test` schema. Give the test account the same grants there plus DELETE for fixture cleanup. Set `PAYMENTS_TEST_DB_URL=jdbc:mysql://127.0.0.1:3306/checkout_payments_test` and use the credential prompts above with `mvn test`. The HTTP integration tests are skipped when that URL is absent.
+Create a separate `checkout_payments_test` schema. Give the test account the same grants there plus DELETE for fixture cleanup. Set `PAYMENTS_TEST_DB_URL=jdbc:mysql://127.0.0.1:3306/checkout_payments_test` and replace the startup command in the block above with `& $paymentsMaven test`. The HTTP integration tests are skipped when that URL is absent.

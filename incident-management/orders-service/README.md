@@ -6,15 +6,21 @@ Orders coordinates the local checkout demo. It runs at `http://127.0.0.1:8083` a
 
 Create a dedicated `checkout_orders` schema in MySQL Workbench. Give the application account CREATE, SELECT, INSERT, and UPDATE on the schema. Spring creates the table when Orders starts. Start [Inventory](../inventory-service/README.md) and [Payments](../payments-service/README.md) in their own terminals.
 
-From the Orders service directory, run the following in PowerShell. Use IntelliJ's bundled `mvn.cmd` if Maven is unavailable on PATH.
+Open PowerShell or IntelliJ's Terminal at the repository root. If Maven is unavailable on PATH, uncomment the second Maven assignment and adjust the bundled Maven path to match your installation.
 
 ```powershell
-$env:ORDERS_DB_USER = Read-Host 'MySQL application username'
+cd incident-management/orders-service
+
+$ordersMaven = 'mvn'
+# $ordersMaven = 'C:\Program Files\JetBrains\IntelliJ IDEA 2026.2.3\plugins\maven-plugin\lib\maven3\bin\mvn.cmd'
+
+$env:ORDERS_DB_USER = Read-Host 'MySQL username'
 $env:ORDERS_DB_PASSWORD = [System.Net.NetworkCredential]::new(
-    '', (Read-Host 'MySQL application password' -AsSecureString)
+    '', (Read-Host 'MySQL password' -AsSecureString)
 ).Password
+
 try {
-    mvn spring-boot:run
+    & $ordersMaven spring-boot:run
 } finally {
     Remove-Item Env:ORDERS_DB_USER, Env:ORDERS_DB_PASSWORD -ErrorAction SilentlyContinue
 }
@@ -50,7 +56,7 @@ A payment decline releases stock. An indeterminate authorization retains the res
 
 ## Run integration tests
 
-Use separate disposable MySQL schemas for Orders, Inventory, and Payments. Start with an empty Orders schema. Start Inventory and Payments against their test schemas on dedicated loopback ports before running `mvn test` in Orders. Set these variables in the Orders test terminal.
+Use separate disposable MySQL schemas for Orders, Inventory, and Payments. Start with an empty Orders schema. Start Inventory and Payments against their test schemas on dedicated loopback ports before running `& $ordersMaven test` in place of the Orders startup command. Set these variables in the Orders test terminal.
 
 | Variable | Value |
 | --- | --- |
