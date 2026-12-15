@@ -1,0 +1,43 @@
+# Alert Service
+
+The Alert Service accepts Alertmanager v4 webhooks on `http://127.0.0.1:8084/webhooks/alertmanager` and provides a read-only inbox at `GET /alerts`. It is intended for trusted local use on loopback.
+
+## Start the service
+
+Create a dedicated `incident_alerts` schema in MySQL Workbench. The application account needs CREATE, SELECT, INSERT, and UPDATE in that schema. The service creates its table at startup.
+
+From the repository root, run in PowerShell. If Maven is unavailable on PATH, set `$alertsMaven` to the full path to IntelliJ's bundled `mvn.cmd`.
+
+```powershell
+cd incident-management/alert-service
+
+$alertsMaven = 'mvn'
+$env:ALERTS_DB_USER = Read-Host 'MySQL application username'
+$env:ALERTS_DB_PASSWORD = [System.Net.NetworkCredential]::new(
+    '', (Read-Host 'MySQL application password' -AsSecureString)
+).Password
+
+try {
+    & $alertsMaven spring-boot:run
+} finally {
+    Remove-Item Env:ALERTS_DB_USER, Env:ALERTS_DB_PASSWORD -ErrorAction SilentlyContinue
+}
+```
+
+Set `ALERTS_DB_URL` if your database differs from `jdbc:mysql://127.0.0.1:3306/incident_alerts`. Start the local monitoring stack with its [checked-in configuration](../monitoring/README.md) after the Alert Service starts.
+
+## Verify delivery
+
+1. Follow the monitoring walkthrough to stall a checkout by temporarily stopping Payments. The stalled alert should appear in Alertmanager.
+2. In Postman, send `GET http://127.0.0.1:8084/alerts?status=FIRING`. Look for `OrdersCheckoutStalled`.
+3. Restart Payments and poll the Alerts API with `GET http://127.0.0.1:8084/alerts?status=RESOLVED`. The same fingerprint and start time should now have a resolution time.
+
+The inbox returns the most recently received alert episodes first. The optional `status` is `FIRING` or `RESOLVED`, and `limit` accepts 1 through 100 and defaults to 50.
+
+Each episode is identified by the Alertmanager fingerprint and the exact start instant. Repeated deliveries update the same episode. Resolution is terminal for an episode, so a delayed firing notification leaves it resolved. A different start instant opens a new episode. The service stores the name, service, and severity labels along with lifecycle timestamps.
+
+The webhook accepts up to 100 alerts and 256 KiB per batch. An invalid notification rejects the entire batch. If MySQL cannot persist a batch, the service returns HTTP 503 so the sender can retry. For shared use, the webhook and inbox need authentication and an access policy.
+
+## Run integration tests
+
+Create a disposable `incident_alerts_test` schema and grant DELETE to the test account for fixture cleanup. Set `ALERTS_TEST_DB_URL` and use the credential prompts above with `& $alertsMaven test` in place of startup. Maven skips the suite when that URL is absent.

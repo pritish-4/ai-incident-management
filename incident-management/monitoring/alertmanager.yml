@@ -7,3 +7,7 @@ route:
 
 receivers:
   - name: local
+    webhook_configs:
+      - url: http://127.0.0.1:8084/webhooks/alertmanager
+        send_resolved: true
+        timeout: 3s

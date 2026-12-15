@@ -6,7 +6,7 @@ Start a single Orders instance when upgrading the original Orders schema. Its ap
 
 ## Start Prometheus and Alertmanager
 
-Start the three checkout services, then open two PowerShell terminals in `incident-management/monitoring`. Set the executable variables to match your local installations.
+Start the three checkout services and the [Alert Service](../alert-service/README.md), then open two PowerShell terminals in `incident-management/monitoring`. Set the executable variables to match your local installations.
 
 In the Alertmanager terminal:
 
@@ -22,7 +22,7 @@ $prometheus = 'C:\path\to\prometheus.exe'
 & $prometheus --config.file=prometheus.yml --storage.tsdb.path=prometheus-data --web.listen-address=127.0.0.1:9090
 ```
 
-Open `http://127.0.0.1:9090/targets` and check that the Orders target is up. Use the local Alertmanager UI at `http://127.0.0.1:9093` to inspect alerts. Its receiver is local, with no delivery destination configured.
+Open `http://127.0.0.1:9090/targets` and check that the Orders target is up. Use the local Alertmanager UI at `http://127.0.0.1:9093` to inspect alerts. Its receiver delivers firing and resolved notifications to the loopback Alert Service.
 
 ## Check timeout recovery
 
