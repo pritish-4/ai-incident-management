@@ -1,10 +1,10 @@
 # Alert Service
 
-The Alert Service accepts Alertmanager v4 webhooks on `http://127.0.0.1:8084/webhooks/alertmanager` and provides a read-only inbox at `GET /alerts`. It is intended for trusted local use on loopback.
+The Alert Service accepts Alertmanager v4 webhooks on `http://127.0.0.1:8084/webhooks/alertmanager` and provides an alert inbox at `GET /alerts`. It is intended for trusted local use on loopback.
 
 ## Start the service
 
-Create a dedicated `incident_alerts` schema in MySQL Workbench. The application account needs CREATE, SELECT, INSERT, and UPDATE in that schema. The service creates its table at startup.
+Create a dedicated `incident_alerts` schema in MySQL Workbench. The application account needs CREATE, REFERENCES, SELECT, INSERT, and UPDATE in that schema. The service creates its tables at startup. Existing episodes appear as NEW in triage until acknowledged.
 
 From the repository root, run in PowerShell. If Maven is unavailable on PATH, set `$alertsMaven` to the full path to IntelliJ's bundled `mvn.cmd`.
 
@@ -37,6 +37,20 @@ The inbox returns the most recently received alert episodes first. The optional 
 Each episode is identified by the Alertmanager fingerprint and the exact start instant. Repeated deliveries update the same episode. Resolution is terminal for an episode, so a delayed firing notification leaves it resolved. A different start instant opens a new episode. The service stores the name, service, and severity labels along with lifecycle timestamps.
 
 The webhook accepts up to 100 alerts and 256 KiB per batch. An invalid notification rejects the entire batch. If MySQL cannot persist a batch, the service returns HTTP 503 so the sender can retry. For shared use, the webhook and inbox need authentication and an access policy.
+
+## Acknowledge and dismiss an alert
+
+Copy the fingerprint and UTC startsAt timestamp of an episode from the inbox. In Postman, set startsAt in the Params tab. Use these requests with an empty body.
+
+| Method and path | Query parameters | Result |
+| --- | --- | --- |
+| GET /alerts/{fingerprint} | startsAt | Returns the exact episode and its triage details. |
+| PUT /alerts/{fingerprint}/acknowledgement | startsAt | Acknowledges an episode and records the time of the first acknowledgement. |
+| PUT /alerts/{fingerprint}/dismissal | startsAt and reason | Dismisses an acknowledged episode and records its reason and time. |
+
+Use DUPLICATE, EXPECTED, or NO_ACTION_NEEDED for reason. A repeated action returns the stored result. Dismissing before acknowledgement or trying to change a saved dismissal reason returns 409. An unknown episode returns 404.
+
+The inbox accepts triageStatus=NEW, triageStatus=ACKNOWLEDGED, or triageStatus=DISMISSED alongside the source status filter. Alertmanager resolution and operator triage each retain their own status and timestamps. Use the API on the trusted loopback stack. Operator identity and incident creation or linking belong to the next phase.
 
 ## Run integration tests
 

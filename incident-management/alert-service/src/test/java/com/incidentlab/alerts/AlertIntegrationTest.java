@@ -117,6 +117,70 @@ class AlertIntegrationTest {
         assertThat(count()).isZero();
     }
 
+    @Test
+    void triageSurvivesSourceResolutionAndDoesNotCarryToAnotherEpisode() throws Exception {
+        assertThat(send(post(envelope(notification("firing", START, END)))).statusCode()).isEqualTo(204);
+        assertThat(detail(START).path("triage").path("status").asText()).isEqualTo("NEW");
+
+        var premature = send(triage("dismissal", START, "&reason=EXPECTED"));
+        assertThat(premature.statusCode()).isEqualTo(409);
+        var ack = send(triage("acknowledgement", START, ""));
+        assertThat(ack.statusCode()).isEqualTo(200);
+        var acknowledgedAt = json.readTree(ack.body()).path("triage").path("acknowledgedAt").asText();
+        assertThat(acknowledgedAt).isNotBlank();
+        var ackRetry = send(triage("acknowledgement", START, ""));
+        assertThat(ackRetry.body()).isEqualTo(ack.body());
+
+        assertThat(send(post(envelope(notification("resolved", START, END)))).statusCode()).isEqualTo(204);
+        var resolved = matching(list("?status=RESOLVED&triageStatus=ACKNOWLEDGED"));
+        assertThat(resolved.path("triage").path("acknowledgedAt").asText()).isEqualTo(acknowledgedAt);
+
+        var dismissal = send(triage("dismissal", START, "&reason=EXPECTED"));
+        assertThat(dismissal.statusCode()).isEqualTo(200);
+        var dismissed = json.readTree(dismissal.body());
+        assertThat(dismissed.path("status").asText()).isEqualTo("RESOLVED");
+        assertThat(dismissed.path("triage").path("dismissalReason").asText()).isEqualTo("EXPECTED");
+        assertThat(dismissed.path("triage").path("dismissedAt").asText()).isNotBlank();
+        assertThat(send(triage("dismissal", START, "&reason=EXPECTED")).body()).isEqualTo(dismissal.body());
+        assertThat(send(triage("acknowledgement", START, "")).body()).isEqualTo(dismissal.body());
+        assertThat(send(triage("dismissal", START, "&reason=DUPLICATE")).statusCode()).isEqualTo(409);
+
+        String recurrence = "2026-12-15T00:02:00Z";
+        assertThat(send(post(envelope(notification("firing", recurrence, END)))).statusCode()).isEqualTo(204);
+        assertThat(matching(list("?triageStatus=NEW")).path("startsAt").asText()).isEqualTo(recurrence);
+        assertThat(matching(list("?triageStatus=DISMISSED")).path("startsAt").asText()).isEqualTo(START);
+    }
+
+    @Test
+    void rejectsUnknownEpisodesAndSerializesCompetingDismissals() throws Exception {
+        assertThat(send(triage("acknowledgement", START, "")).statusCode()).isEqualTo(404);
+        assertThat(send(post(envelope(notification("firing", START, END)))).statusCode()).isEqualTo(204);
+        assertThat(send(triage("acknowledgement", "2026-12-15T00:00:00.123456782Z", "")).statusCode())
+                .isEqualTo(404);
+        var malformed = send(request("/alerts/rejected-input?startsAt=" + START).GET().build());
+        assertThat(malformed.statusCode()).isEqualTo(400);
+        assertThat(malformed.body()).doesNotContain("rejected-input");
+        assertThat(send(triage("acknowledgement", START, "")).statusCode()).isEqualTo(200);
+
+        var first = HTTP.sendAsync(triage("dismissal", START, "&reason=EXPECTED"), HttpResponse.BodyHandlers.ofString());
+        var second = HTTP.sendAsync(triage("dismissal", START, "&reason=DUPLICATE"), HttpResponse.BodyHandlers.ofString());
+        var results = java.util.List.of(first.get(10, TimeUnit.SECONDS), second.get(10, TimeUnit.SECONDS));
+        assertThat(results).extracting(HttpResponse::statusCode).containsExactlyInAnyOrder(200, 409);
+        var winning = results.stream().filter(response -> response.statusCode() == 200).findFirst().orElseThrow();
+        assertThat(detail(START).path("triage")).isEqualTo(json.readTree(winning.body()).path("triage"));
+    }
+
+    private JsonNode detail(String start) throws Exception {
+        var response = send(request("/alerts/" + fingerprint + "?startsAt=" + start).GET().build());
+        assertThat(response.statusCode()).isEqualTo(200);
+        return json.readTree(response.body());
+    }
+
+    private HttpRequest triage(String suffix, String start, String extra) {
+        return request("/alerts/" + fingerprint + "/" + suffix + "?startsAt=" + start + extra)
+                .PUT(HttpRequest.BodyPublishers.noBody()).build();
+    }
+
     private String notification(String status, String start, String end) {
         return """
                 {"status":"%s","fingerprint":"%s","startsAt":"%s","endsAt":"%s",

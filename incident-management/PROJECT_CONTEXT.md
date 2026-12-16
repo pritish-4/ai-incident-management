@@ -71,9 +71,11 @@ Start with one investigation agent. Give it narrow read tools for the incident t
 - [Orders Service](orders-service/README.md) coordinates the local checkout on port 8083. It accepts idempotent submissions, exposes status, and drives reservation, payment authorization, inventory commit, and compensation through a durable worker.
 - Seven Orders integration tests passed with live Inventory and Payments on disposable MySQL 8.0.41 schemas. A scheduled checkout smoke test recovered from a payment timeout and confirmed one authorization and one stock deduction.
 - [Local monitoring](monitoring/README.md) exposes Orders checkout duration, retries, pending count, and oldest pending age. Prometheus forwards stalled-checkout and unavailable-telemetry alerts to the local Alertmanager. A disposable checkout fired the stalled alert while Payments was offline, then confirmed and cleared the alert after Payments restarted.
-- [Alert Service](alert-service/README.md) stores firing and resolved Alertmanager notifications in MySQL, deduplicates retries by fingerprint and start time, and exposes a read-only alert inbox.
+- [Alert Service](alert-service/README.md) stores firing and resolved Alertmanager notifications in MySQL, deduplicates retries by fingerprint and start time, and exposes an alert inbox.
 - Four Alert Service integration tests passed against disposable MySQL 8.0.41. Live Alertmanager firing and resolved deliveries updated the same stored episode.
-- The next milestone is alert acknowledgement and incident triage.
+- Alert triage records acknowledgement and dismissal per episode. Operators can filter the inbox by triage status. Webhook updates and recurring episodes preserve independent source and triage lifecycles.
+- Six Alert Service integration tests passed, including competing dismissals and triage preservation across webhook resolution. Startup preserved alerts created under the original schema.
+- The next milestone is the Incident Service and explicit creation or linking from a triaged alert.
 
 ## Handoff and upkeep
 
