@@ -1,8 +1,9 @@
 package com.incidentlab.orders;
 
+import java.time.Instant;
 import java.util.UUID;
 
-record CheckoutOrder(UUID id, Details details, Step step, Reason reason, long revision) {
+record CheckoutOrder(UUID id, Details details, Step step, Reason reason, long revision, Instant createdAt) {
     record Details(UUID productId, int quantity, long amountMinor, String currency, Scenario scenario) {}
 
     enum Scenario { APPROVE, DECLINE, TIMEOUT_AFTER_APPROVAL }

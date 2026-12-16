@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import io.micrometer.core.instrument.MeterRegistry;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -19,6 +20,8 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.test.autoconfigure.actuate.observability.AutoConfigureObservability;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -30,8 +33,9 @@ import org.springframework.test.context.DynamicPropertySource;
 @EnabledIfEnvironmentVariable(named = "ORDERS_TEST_PAYMENTS_URL", matches = ".+")
 @EnabledIfEnvironmentVariable(named = "INVENTORY_TEST_DB_URL", matches = ".+")
 @EnabledIfEnvironmentVariable(named = "PAYMENTS_TEST_DB_URL", matches = ".+")
+@AutoConfigureObservability
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
-        properties = "checkout.poll-delay=3600000")
+        properties = {"checkout.poll-delay=3600000", "management.server.port=0"})
 class CheckoutIntegrationTest {
     private static final HttpClient HTTP = HttpClient.newHttpClient();
     private final List<UUID> orderIds = new ArrayList<>();
@@ -39,10 +43,13 @@ class CheckoutIntegrationTest {
     private boolean fixturesAllowed;
 
     @LocalServerPort int port;
+    @Value("${local.management.port}") int metricsPort;
     @Autowired ObjectMapper json;
     @Autowired CheckoutWorker worker;
     @Autowired OrderRepository orders;
     @Autowired JdbcClient jdbc;
+    @Autowired CheckoutMetrics metrics;
+    @Autowired MeterRegistry meters;
 
     @DynamicPropertySource
     static void properties(DynamicPropertyRegistry registry) {
@@ -113,6 +120,10 @@ class CheckoutIntegrationTest {
 
     @Test
     void timeoutAfterApprovalRecoversUsingTheSamePaymentAttempt() throws Exception {
+        var retries = meters.get("checkout.orders.retries").tag("step", "authorize").counter();
+        var duration = meters.get("checkout.orders.duration").tag("outcome", "confirmed").timer();
+        double retriesBefore = retries.count();
+        long confirmationsBefore = duration.count();
         seedOneUnit();
         UUID order = create("TIMEOUT_AFTER_APPROVAL");
         worker.processDueOrders();
@@ -129,7 +140,35 @@ class CheckoutIntegrationTest {
         assertThat(field(inventory(order), "status")).isEqualTo("COMMITTED");
         assertThat(field(payment(order), "status")).isEqualTo("AUTHORIZED");
         assertThat(count("PAYMENTS", "SELECT COUNT(*) FROM payment_attempt WHERE attempt_id = ?", order)).isEqualTo(1);
+        assertThat(retries.count()).isEqualTo(retriesBefore + 1);
+        assertThat(duration.count()).isEqualTo(confirmationsBefore + 1);
         assertThat(stock()).isZero();
+    }
+
+    @Test
+    void samplesPendingAgeAndExposesOnlyPrometheusOnManagementPort() throws Exception {
+        UUID order = create("APPROVE");
+        jdbc.sql("""
+                UPDATE checkout_order SET created_at = DATE_SUB(UTC_TIMESTAMP(6), INTERVAL 45 SECOND)
+                WHERE order_id = ?
+                """).param(order.toString()).update();
+        metrics.samplePending();
+        assertThat(meters.get("checkout.orders.pending").gauge().value()).isEqualTo(1);
+        assertThat(meters.get("checkout.orders.pending.oldest").gauge().value()).isGreaterThanOrEqualTo(45);
+
+        String management = "http://127.0.0.1:" + metricsPort + "/actuator/";
+        var scrape = get(management + "prometheus");
+        assertThat(scrape.statusCode()).isEqualTo(200);
+        assertThat(scrape.body()).contains("checkout_orders_pending_oldest_seconds",
+                "checkout_orders_retries_total", "checkout_orders_duration_seconds_count")
+                .doesNotContain(order.toString());
+        assertThat(get(management + "env").statusCode()).isEqualTo(404);
+        assertThat(get(base() + "/actuator/prometheus").statusCode()).isEqualTo(404);
+
+        worker.processDueOrders(); // No stock fixture, so the order is cancelled.
+        metrics.samplePending();
+        assertThat(meters.get("checkout.orders.pending").gauge().value()).isZero();
+        assertThat(meters.get("checkout.orders.pending.oldest").gauge().value()).isZero();
     }
 
     @Test

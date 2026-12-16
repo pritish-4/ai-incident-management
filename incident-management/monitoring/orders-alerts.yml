@@ -1,0 +1,27 @@
+groups:
+  - name: orders-checkout
+    rules:
+      - alert: OrdersCheckoutStalled
+        expr: checkout_orders_pending_oldest_seconds{job="orders"} > 30
+        for: 15s
+        labels:
+          severity: warning
+          service: orders
+        annotations:
+          summary: Orders checkout is stalled
+          description: The oldest pending checkout has exceeded 30 seconds for at least 15 seconds.
+      - alert: OrdersPendingTelemetryUnavailable
+        expr: |
+          up{job="orders"} == 0
+          or (
+            up{job="orders"} == 1
+            unless on (job, instance)
+            (checkout_orders_pending_oldest_seconds{job="orders"} >= 0)
+          )
+        for: 15s
+        labels:
+          severity: warning
+          service: orders
+        annotations:
+          summary: Orders pending checkout metrics are unavailable
+          description: Prometheus cannot scrape Orders or Orders has no usable pending-age sample.

@@ -1,0 +1,63 @@
+rule_files:
+  - orders-alerts.yml
+
+evaluation_interval: 5s
+
+tests:
+  - interval: 5s
+    input_series:
+      - series: 'up{job="orders",instance="127.0.0.1:9083"}'
+        values: '1 1 1 1 1 1'
+      - series: 'checkout_orders_pending_oldest_seconds{job="orders",instance="127.0.0.1:9083"}'
+        values: '0 31 36 41 46 0'
+    alert_rule_test:
+      - eval_time: 15s
+        alertname: OrdersCheckoutStalled
+        exp_alerts: []
+      - eval_time: 20s
+        alertname: OrdersCheckoutStalled
+        exp_alerts:
+          - exp_labels:
+              job: orders
+              instance: '127.0.0.1:9083'
+              service: orders
+              severity: warning
+            exp_annotations:
+              summary: Orders checkout is stalled
+              description: The oldest pending checkout has exceeded 30 seconds for at least 15 seconds.
+      - eval_time: 25s
+        alertname: OrdersCheckoutStalled
+        exp_alerts: []
+
+  - interval: 5s
+    input_series:
+      - series: 'up{job="orders",instance="127.0.0.1:9083"}'
+        values: '1 1 1 1 1 1'
+      - series: 'checkout_orders_pending_oldest_seconds{job="orders",instance="127.0.0.1:9083"}'
+        values: '0 NaN NaN NaN NaN 0'
+    alert_rule_test:
+      - eval_time: 20s
+        alertname: OrdersPendingTelemetryUnavailable
+        exp_alerts:
+          - exp_labels: &telemetry_labels
+              job: orders
+              instance: '127.0.0.1:9083'
+              service: orders
+              severity: warning
+            exp_annotations: &telemetry_annotations
+              summary: Orders pending checkout metrics are unavailable
+              description: Prometheus cannot scrape Orders or Orders has no usable pending-age sample.
+      - eval_time: 25s
+        alertname: OrdersPendingTelemetryUnavailable
+        exp_alerts: []
+
+  - interval: 5s
+    input_series:
+      - series: 'up{job="orders",instance="127.0.0.1:9083"}'
+        values: '1 0 0 0 0'
+    alert_rule_test:
+      - eval_time: 20s
+        alertname: OrdersPendingTelemetryUnavailable
+        exp_alerts:
+          - exp_labels: *telemetry_labels
+            exp_annotations: *telemetry_annotations

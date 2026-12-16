@@ -4,7 +4,7 @@
 
 Build a production-oriented incident management platform as a backend portfolio project, with a possible internal pitch later. First deliver the incident workflow end to end with deterministic rules. Then add an agent that helps investigate incidents using evidence from multiple services. A separate checkout application supplies realistic traffic, concurrency, and failures for the incident platform to monitor.
 
-The first release runs locally on Windows with IntelliJ IDEA Community Edition and no Docker access. Use Java 21, Spring Boot, Maven, MySQL, and independently running services. Use React for the incident UI and Kafka where asynchronous delivery is useful. Keycloak is already running locally. Prometheus and Alertmanager both passed their Windows executable version checks. Scraping and webhook delivery still need to be configured and tested.
+The first release runs locally on Windows with IntelliJ IDEA Community Edition and no Docker access. Use Java 21, Spring Boot, Maven, MySQL, and independently running services. Use React for the incident UI and Kafka where asynchronous delivery is useful. Keycloak is already running locally. Prometheus and Alertmanager both passed their Windows executable version checks. The local monitoring configuration now scrapes Orders and routes slow-checkout alerts to Alertmanager. Alertmanager forwards notifications to the loopback Alert Service.
 
 ## Target architecture
 
@@ -70,7 +70,10 @@ Start with one investigation agent. Give it narrow read tools for the incident t
 - Maven passed all four Payments and all four Inventory HTTP integration tests against disposable MySQL 8.0.41 schemas. The Payments security review verified the fix that keeps rejected client input out of default logs and error responses.
 - [Orders Service](orders-service/README.md) coordinates the local checkout on port 8083. It accepts idempotent submissions, exposes status, and drives reservation, payment authorization, inventory commit, and compensation through a durable worker.
 - Seven Orders integration tests passed with live Inventory and Payments on disposable MySQL 8.0.41 schemas. A scheduled checkout smoke test recovered from a payment timeout and confirmed one authorization and one stock deduction.
-- The checkout demo is ready for monitoring integration. The incident platform and AI layer are planned.
+- [Local monitoring](monitoring/README.md) exposes Orders checkout duration, retries, pending count, and oldest pending age. Prometheus forwards stalled-checkout and unavailable-telemetry alerts to the local Alertmanager. A disposable checkout fired the stalled alert while Payments was offline, then confirmed and cleared the alert after Payments restarted.
+- [Alert Service](alert-service/README.md) stores firing and resolved Alertmanager notifications in MySQL, deduplicates retries by fingerprint and start time, and exposes a read-only alert inbox.
+- Four Alert Service integration tests passed against disposable MySQL 8.0.41. Live Alertmanager firing and resolved deliveries updated the same stored episode.
+- The next milestone is alert acknowledgement and incident triage.
 
 ## Handoff and upkeep
 

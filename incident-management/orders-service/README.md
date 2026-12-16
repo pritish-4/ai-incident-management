@@ -28,6 +28,8 @@ try {
 
 The default database URL is `jdbc:mysql://127.0.0.1:3306/checkout_orders`. Set `ORDERS_DB_URL` to override it, or set `INVENTORY_BASE_URL` and `PAYMENTS_BASE_URL` if the other local services use different ports.
 
+See [local checkout monitoring](../monitoring/README.md) for the Prometheus endpoint and the one-time ALTER permission needed when upgrading an existing Orders schema.
+
 ## Try a checkout in Postman
 
 Seed one unit of a fresh product in the Inventory schema, as described in its README. Send `POST http://127.0.0.1:8083/orders` with a fresh UUID in the `Idempotency-Key` header and a raw JSON body. Replace the product UUID below with the one you seeded.

@@ -13,10 +13,12 @@ import org.springframework.web.client.HttpClientErrorException;
 class CheckoutWorker {
     private final OrderRepository orders;
     private final CheckoutClients clients;
+    private final CheckoutMetrics metrics;
 
-    CheckoutWorker(OrderRepository orders, CheckoutClients clients) {
+    CheckoutWorker(OrderRepository orders, CheckoutClients clients, CheckoutMetrics metrics) {
         this.orders = orders;
         this.clients = clients;
+        this.metrics = metrics;
     }
 
     @Scheduled(fixedDelayString = "${checkout.poll-delay:250}", initialDelayString = "${checkout.poll-delay:250}")
@@ -33,13 +35,17 @@ class CheckoutWorker {
         try {
             next = advance(order);
         } catch (RetryLater retry) {
-            orders.completeClaim(order, order.step(), order.reason(), true);
+            if (orders.completeClaim(order, order.step(), order.reason(), true)) {
+                metrics.retried(order.step());
+            }
             return;
         } catch (DependencyConflict | HttpClientErrorException.Conflict conflict) {
             next = new Transition(Step.NEEDS_ATTENTION, Reason.DEPENDENCY_CONFLICT);
         }
         // A reclaimed attempt may finish late. Only the current claim can move the order forward.
-        orders.completeClaim(order, next.step(), next.reason(), false);
+        if (orders.completeClaim(order, next.step(), next.reason(), false) && next.step().finished()) {
+            metrics.finished(order, next.step());
+        }
     }
 
     private Transition advance(CheckoutOrder order) {
