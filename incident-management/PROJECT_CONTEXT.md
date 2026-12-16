@@ -75,7 +75,9 @@ Start with one investigation agent. Give it narrow read tools for the incident t
 - Four Alert Service integration tests passed against disposable MySQL 8.0.41. Live Alertmanager firing and resolved deliveries updated the same stored episode.
 - Alert triage records acknowledgement and dismissal per episode. Operators can filter the inbox by triage status. Webhook updates and recurring episodes preserve independent source and triage lifecycles.
 - Six Alert Service integration tests passed, including competing dismissals and triage preservation across webhook resolution. Startup preserved alerts created under the original schema.
-- The next milestone is the Incident Service and explicit creation or linking from a triaged alert.
+- [Incident Service](incident-service/README.md) supports manual declaration and creation from an acknowledged alert. It owns single-incident alert links, OPEN and RESOLVED states, and the timeline. Each write and its timeline event persist in one MySQL transaction.
+- Five Incident Service integration tests and six Alert Service regression tests passed against disposable MySQL 8.0.41. End-to-end coverage includes creation from an acknowledged alert, linking a second episode, resolution, timeline pagination, and rollback when an episode is already linked.
+- The next milestone is incident assignment and commander recommendations.
 
 ## Handoff and upkeep
 

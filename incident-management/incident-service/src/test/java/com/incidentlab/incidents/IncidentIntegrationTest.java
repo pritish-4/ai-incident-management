@@ -1,0 +1,204 @@
+package com.incidentlab.incidents;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.TimeUnit;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.web.server.LocalServerPort;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+
+@EnabledIfEnvironmentVariable(named = "INCIDENTS_TEST_DB_URL", matches = ".+")
+@EnabledIfEnvironmentVariable(named = "INCIDENTS_TEST_ALERTS_URL", matches = ".+")
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+class IncidentIntegrationTest {
+    private static final HttpClient HTTP = HttpClient.newHttpClient();
+
+    @LocalServerPort int port;
+    @Autowired ObjectMapper json;
+    @Autowired JdbcClient jdbc;
+
+    @DynamicPropertySource
+    static void properties(DynamicPropertyRegistry registry) {
+        registry.add("spring.datasource.url", () -> System.getenv("INCIDENTS_TEST_DB_URL"));
+        registry.add("incidents.alerts-url", () -> System.getenv("INCIDENTS_TEST_ALERTS_URL"));
+    }
+
+    @AfterAll
+    static void closeClient() {
+        HTTP.close();
+    }
+
+    @Test
+    void createsFromAcknowledgedAlertLinksAnotherAndResolvesWithOneEventEach() throws Exception {
+        var primary = alert(true);
+        var secondary = alert(true);
+        String key = UUID.randomUUID().toString();
+        var created = send(create(key, "Checkout stopped", primary));
+        String id = id(created);
+        assertThat(created.headers().firstValue("Location")).contains("/incidents/" + id);
+        assertThat(id(send(create(key, "Checkout stopped", primary)))).isEqualTo(id);
+
+        assertThat(send(link(id, secondary)).statusCode()).isEqualTo(200);
+        assertThat(send(link(id, secondary)).statusCode()).isEqualTo(200);
+        assertThat(read(get("/incidents/" + id + "/alerts"))).hasSize(2);
+
+        var resolved = send(request("/incidents/" + id + "/resolution").PUT(HttpRequest.BodyPublishers.noBody()).build());
+        assertThat(json.readTree(resolved.body()).path("status").asText()).isEqualTo("RESOLVED");
+        assertThat(send(request("/incidents/" + id + "/resolution").PUT(HttpRequest.BodyPublishers.noBody()).build()).body())
+                .isEqualTo(resolved.body());
+        assertThat(send(link(id, secondary)).statusCode()).isEqualTo(200);
+        assertThat(send(link(id, alert(true))).statusCode()).isEqualTo(409);
+        assertThat(read(get("/incidents/" + id)).path("status").asText()).isEqualTo("RESOLVED");
+
+        var timeline = read(get("/incidents/" + id + "/timeline"));
+        assertThat(types(timeline)).containsExactly("CREATED", "ALERT_LINKED", "ALERT_LINKED", "RESOLVED");
+        assertThat(timeline.get(1).path("alert").path("fingerprint").asText()).isEqualTo(primary.get("fingerprint"));
+        assertThat(timeline.get(2).path("alert").path("fingerprint").asText()).isEqualTo(secondary.get("fingerprint"));
+        long cursor = read(get("/incidents/" + id + "/timeline?limit=1")).get(0).path("eventId").asLong();
+        assertThat(types(read(get("/incidents/" + id + "/timeline?after=" + cursor))))
+                .containsExactly("ALERT_LINKED", "ALERT_LINKED", "RESOLVED");
+    }
+
+    @Test
+    void simultaneousManualRequestsWithSameKeyCreateOneIncident() throws Exception {
+        String key = UUID.randomUUID().toString();
+        var first = HTTP.sendAsync(create(key, "Manual report", null), HttpResponse.BodyHandlers.ofString());
+        var second = HTTP.sendAsync(create(key, "Manual report", null), HttpResponse.BodyHandlers.ofString());
+        String id = id(first.get(10, TimeUnit.SECONDS));
+        assertThat(id(second.get(10, TimeUnit.SECONDS))).isEqualTo(id);
+        assertThat(types(read(get("/incidents/" + id + "/timeline")))).containsExactly("CREATED");
+        assertThat(send(create(key, "Changed report", null)).statusCode()).isEqualTo(409);
+        assertThat(read(get("/incidents?limit=100")).toString()).contains(id);
+    }
+
+    @Test
+    void rejectsUnacknowledgedAlertsAndRollsBackCreationIfEpisodeAlreadyLinked() throws Exception {
+        String blocked = UUID.randomUUID().toString();
+        assertThat(send(create(blocked, "Await triage", alert(false))).statusCode()).isEqualTo(409);
+        assertThat(incidentCount(blocked)).isZero();
+
+        var acknowledged = alert(true);
+        String id = id(send(create(UUID.randomUUID().toString(), "First owner", acknowledged)));
+        String duplicate = UUID.randomUUID().toString();
+        assertThat(send(create(duplicate, "Second owner", acknowledged)).statusCode()).isEqualTo(409);
+        assertThat(incidentCount(duplicate)).isZero();
+        assertThat(types(read(get("/incidents/" + id + "/timeline")))).containsExactly("CREATED", "ALERT_LINKED");
+    }
+
+    @Test
+    void simultaneousLinksToDifferentIncidentsHaveExactlyOneWinner() throws Exception {
+        var episode = alert(true);
+        String firstId = id(send(create(UUID.randomUUID().toString(), "First incident", null)));
+        String secondId = id(send(create(UUID.randomUUID().toString(), "Second incident", null)));
+        var first = HTTP.sendAsync(link(firstId, episode), HttpResponse.BodyHandlers.ofString());
+        var second = HTTP.sendAsync(link(secondId, episode), HttpResponse.BodyHandlers.ofString());
+        int firstStatus = first.get(10, TimeUnit.SECONDS).statusCode();
+        int secondStatus = second.get(10, TimeUnit.SECONDS).statusCode();
+        assertThat(List.of(firstStatus, secondStatus)).containsExactlyInAnyOrder(200, 409);
+        String winner = firstStatus == 200 ? firstId : secondId;
+        String loser = firstStatus == 200 ? secondId : firstId;
+        assertThat(types(read(get("/incidents/" + winner + "/timeline")))).containsExactly("CREATED", "ALERT_LINKED");
+        assertThat(types(read(get("/incidents/" + loser + "/timeline")))).containsExactly("CREATED");
+    }
+
+    @Test
+    void invalidInputAndUnknownIncidentHaveStableErrors() throws Exception {
+        var malformed = send(request("/incidents/rejected-input").GET().build());
+        assertThat(malformed.statusCode()).isEqualTo(400);
+        assertThat(malformed.body()).doesNotContain("rejected-input");
+        assertThat(send(get("/incidents/" + UUID.randomUUID())).statusCode()).isEqualTo(404);
+        var invalidBody = send(request("/incidents").header("Idempotency-Key", UUID.randomUUID().toString())
+                .header("Content-Type", "application/json")
+                .POST(HttpRequest.BodyPublishers.ofString("""
+                        {"title":"x","severity":0}
+                        """)).build());
+        assertThat(invalidBody.statusCode()).isEqualTo(400);
+    }
+
+    private Map<String, String> alert(boolean acknowledge) throws Exception {
+        String fingerprint = UUID.randomUUID().toString().replace("-", "").substring(0, 16);
+        String startsAt = "2026-12-16T00:00:00.123456789Z";
+        String base = System.getenv("INCIDENTS_TEST_ALERTS_URL");
+        String payload = """
+                {"version":"4","alerts":[{"fingerprint":"%s","startsAt":"%s","status":"firing",
+                  "labels":{"alertname":"CheckoutStalled","service":"orders"}}]}
+                """.formatted(fingerprint, startsAt);
+        assertThat(send(http(base + "/webhooks/alertmanager").header("Content-Type", "application/json")
+                .POST(HttpRequest.BodyPublishers.ofString(payload)).build()).statusCode()).isEqualTo(204);
+        if (acknowledge) {
+            assertThat(send(http(base + "/alerts/" + fingerprint + "/acknowledgement?startsAt=" + startsAt)
+                    .PUT(HttpRequest.BodyPublishers.noBody()).build()).statusCode()).isEqualTo(200);
+        }
+        return Map.of("fingerprint", fingerprint, "startsAt", startsAt);
+    }
+
+    private HttpRequest create(String key, String title, Map<String, String> alert) throws Exception {
+        var body = json.createObjectNode().put("title", title).put("severity", "HIGH");
+        if (alert != null) {
+            body.set("alert", json.valueToTree(alert));
+        }
+        return request("/incidents").header("Idempotency-Key", key).header("Content-Type", "application/json")
+                .POST(HttpRequest.BodyPublishers.ofString(json.writeValueAsString(body))).build();
+    }
+
+    private HttpRequest link(String id, Map<String, String> alert) {
+        return request("/incidents/" + id + "/alerts/" + alert.get("fingerprint") + "?startsAt=" + alert.get("startsAt"))
+                .PUT(HttpRequest.BodyPublishers.noBody()).build();
+    }
+
+    private HttpRequest get(String path) {
+        return request(path).GET().build();
+    }
+
+    private HttpRequest.Builder request(String path) {
+        return http("http://127.0.0.1:" + port + path);
+    }
+
+    private HttpRequest.Builder http(String url) {
+        return HttpRequest.newBuilder(URI.create(url)).timeout(Duration.ofSeconds(10));
+    }
+
+    private HttpResponse<String> send(HttpRequest request) throws Exception {
+        return HTTP.send(request, HttpResponse.BodyHandlers.ofString());
+    }
+
+    private String id(HttpResponse<String> response) throws Exception {
+        assertThat(response.statusCode()).isEqualTo(201);
+        return UUID.fromString(json.readTree(response.body()).path("incidentId").asText()).toString();
+    }
+
+    private JsonNode read(HttpRequest request) throws Exception {
+        var response = send(request);
+        assertThat(response.statusCode()).isEqualTo(200);
+        return json.readTree(response.body());
+    }
+
+    private List<String> types(JsonNode timeline) {
+        var types = new ArrayList<String>();
+        for (var entry : timeline) {
+            types.add(entry.path("type").asText());
+        }
+        return types;
+    }
+
+    private int incidentCount(String key) {
+        return jdbc.sql("SELECT COUNT(*) FROM incident WHERE request_key = ?").param(key).query(Integer.class).single();
+    }
+}
