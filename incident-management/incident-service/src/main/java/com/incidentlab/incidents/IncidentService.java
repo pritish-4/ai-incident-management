@@ -111,6 +111,52 @@ class IncidentService {
         });
     }
 
+    ResponseItem addResponseItem(UUID id, UUID itemId, ResponseItem.Kind kind, String summary) {
+        return transaction.execute(status -> {
+            Incident locked = repository.find(id, true).orElseThrow(NotFound::new);
+            var existing = repository.findResponseItem(id, itemId);
+            if (existing.isPresent()) {
+                ResponseItem current = existing.get();
+                if (current.kind() != kind || !current.summary().equals(summary)) {
+                    throw new Conflict("This response item already exists with different details.");
+                }
+                return current;
+            }
+            requireOpen(locked, "Only open incidents can add response items.");
+            var item = new ResponseItem(itemId, kind, summary, ResponseItem.Status.OPEN);
+            repository.insertResponseItem(id, item);
+            repository.recordResponseItem(id, EventType.RESPONSE_ITEM_ADDED, item);
+            return item;
+        });
+    }
+
+    ResponseItem updateResponseStatus(UUID id, UUID itemId, ResponseItem.Status target) {
+        return transaction.execute(status -> {
+            Incident locked = repository.find(id, true).orElseThrow(NotFound::new);
+            ResponseItem current = responseItem(id, itemId);
+            if (current.status() == target) {
+                return current;
+            }
+            requireOpen(locked, "Only open incidents can change response item status.");
+            if (!current.status().canAdvanceTo(target)) {
+                throw new Conflict("The response item cannot move to the requested status.");
+            }
+            var updated = new ResponseItem(itemId, current.kind(), current.summary(), target);
+            repository.updateResponseStatus(id, updated);
+            repository.recordResponseItem(id, EventType.RESPONSE_ITEM_STATUS_CHANGED, updated);
+            return updated;
+        });
+    }
+
+    ResponseItem responseItem(UUID id, UUID itemId) {
+        return repository.findResponseItem(id, itemId).orElseThrow(() -> new NotFound("Response item not found."));
+    }
+
+    List<ResponseItem> responseItems(UUID id, int offset, int limit) {
+        get(id);
+        return repository.responseItems(id, offset, limit);
+    }
+
     Incident resolve(UUID id) {
         return transaction.execute(status -> {
             Incident locked = repository.find(id, true).orElseThrow(NotFound::new);
@@ -165,7 +211,15 @@ class IncidentService {
     }
 
     static class InvalidRequest extends RuntimeException {}
-    static class NotFound extends RuntimeException {}
+    static class NotFound extends RuntimeException {
+        NotFound() {
+            this("Incident not found.");
+        }
+
+        NotFound(String detail) {
+            super(detail);
+        }
+    }
 
     static class Conflict extends RuntimeException {
         Conflict(String detail) {

@@ -4,7 +4,7 @@ The Incident Service runs on `http://127.0.0.1:8085`. It stores incidents, alert
 
 ## Start the service
 
-Create the `incident_management` schema in MySQL. The application account needs CREATE, REFERENCES, SELECT, INSERT, and UPDATE. Use the same credential-prompt pattern as the Alert Service README with `INCIDENTS_DB_USER` and `INCIDENTS_DB_PASSWORD`, then run `mvn spring-boot:run` from this module. The default database address is `jdbc:mysql://127.0.0.1:3306/incident_management`. Set `INCIDENTS_DB_URL` or `ALERTS_BASE_URL` if your local addresses differ. For an existing Incident schema, start one Incident Service instance with ALTER permission for the first startup so it can add the assignment and impact fields.
+Create the `incident_management` schema in MySQL. The application account needs CREATE, REFERENCES, SELECT, INSERT, and UPDATE. Use the same credential-prompt pattern as the Alert Service README with `INCIDENTS_DB_USER` and `INCIDENTS_DB_PASSWORD`, then run `mvn spring-boot:run` from this module. The default database address is `jdbc:mysql://127.0.0.1:3306/incident_management`. Set `INCIDENTS_DB_URL` or `ALERTS_BASE_URL` if your local addresses differ. For an existing Incident schema, start one Incident Service instance with ALTER permission for the first startup so it can upgrade the timeline and any missing assignment and impact fields.
 
 ## Verify in Postman
 
@@ -45,6 +45,20 @@ The team slug can have up to 64 lowercase letters, digits, and single hyphens be
 ```
 
 Both requests return the updated incident with HTTP 200. `GET /incidents/{incidentId}/timeline` shows `TEAM_ASSIGNED` and `IMPACT_UPDATED` with the values recorded at the time of each change. Repeating a PUT with the current value returns the incident. New changes to a resolved incident return HTTP 409.
+
+## Track response tasks and mitigations
+
+Use a client-generated UUID for each item. Send `PUT /incidents/{incidentId}/response-items/{itemId}` with either `TASK` or `MITIGATION` as the kind and a nonblank summary of up to 500 characters.
+
+```json
+{"kind": "MITIGATION", "summary": "Restore Payments and confirm queued orders recover."}
+```
+
+The item starts in `OPEN`. Repeat the same PUT to get the current item without adding a timeline event. Reusing the UUID for the same incident with different details returns HTTP 409.
+
+Send `PUT /incidents/{incidentId}/response-items/{itemId}/status` with `{"status":"IN_PROGRESS"}` or `{"status":"COMPLETED"}`. An open item can move directly to completed. Mark a mitigation completed once its result has been verified. Repeating the current status returns the stored item. Moving backward or changing an item on a resolved incident returns HTTP 409. Operators can still resolve an incident with unfinished items.
+
+List items with `GET /incidents/{incidentId}/response-items` using optional `offset` and `limit`, or append the item UUID to look up one item. The timeline records `RESPONSE_ITEM_ADDED` and `RESPONSE_ITEM_STATUS_CHANGED` with a snapshot of the item at the time of the event.
 
 ## Run integration tests
 

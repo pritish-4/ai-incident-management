@@ -24,15 +24,32 @@ CREATE TABLE IF NOT EXISTS incident_alert (
     FOREIGN KEY (incident_id) REFERENCES incident(incident_id)
 ) ENGINE=InnoDB;
 
+CREATE TABLE IF NOT EXISTS incident_response_item (
+    incident_id CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    item_id CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    kind ENUM('TASK', 'MITIGATION') NOT NULL,
+    summary VARCHAR(500) CHARACTER SET utf8mb4 NOT NULL,
+    status ENUM('OPEN', 'IN_PROGRESS', 'COMPLETED') NOT NULL,
+    created_at DATETIME(6) NOT NULL,
+    PRIMARY KEY (incident_id, item_id),
+    INDEX response_items_by_creation (incident_id, created_at, item_id),
+    FOREIGN KEY (incident_id) REFERENCES incident(incident_id)
+) ENGINE=InnoDB;
+
 CREATE TABLE IF NOT EXISTS incident_event (
     event_id BIGINT AUTO_INCREMENT PRIMARY KEY,
     incident_id CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
-    event_type ENUM('CREATED', 'ALERT_LINKED', 'RESOLVED', 'TEAM_ASSIGNED', 'IMPACT_UPDATED') NOT NULL,
+    event_type ENUM('CREATED', 'ALERT_LINKED', 'RESOLVED', 'TEAM_ASSIGNED', 'IMPACT_UPDATED',
+                    'RESPONSE_ITEM_ADDED', 'RESPONSE_ITEM_STATUS_CHANGED') NOT NULL,
     occurred_at DATETIME(6) NOT NULL,
     fingerprint CHAR(16) CHARACTER SET ascii COLLATE ascii_bin,
     starts_at CHAR(30) CHARACTER SET ascii COLLATE ascii_bin,
     assigned_team VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin,
     impact_summary VARCHAR(500) CHARACTER SET utf8mb4,
+    response_item_id CHAR(36) CHARACTER SET ascii COLLATE ascii_bin,
+    response_kind ENUM('TASK', 'MITIGATION'),
+    response_summary VARCHAR(500) CHARACTER SET utf8mb4,
+    response_status ENUM('OPEN', 'IN_PROGRESS', 'COMPLETED'),
     INDEX incident_timeline (incident_id, event_id),
     FOREIGN KEY (incident_id) REFERENCES incident(incident_id),
     CHECK ((event_type = 'ALERT_LINKED' AND fingerprint IS NOT NULL AND starts_at IS NOT NULL)
@@ -40,10 +57,16 @@ CREATE TABLE IF NOT EXISTS incident_event (
     CONSTRAINT incident_event_response_payload CHECK (
         ((event_type = 'TEAM_ASSIGNED') = (assigned_team IS NOT NULL))
         AND ((event_type = 'IMPACT_UPDATED') = (impact_summary IS NOT NULL))
+    ),
+    CONSTRAINT incident_event_response_item_payload CHECK (
+        ((event_type IN ('RESPONSE_ITEM_ADDED', 'RESPONSE_ITEM_STATUS_CHANGED')) = (response_item_id IS NOT NULL))
+        AND ((response_item_id IS NULL) = (response_kind IS NULL))
+        AND ((response_item_id IS NULL) = (response_summary IS NULL))
+        AND ((response_item_id IS NULL) = (response_status IS NULL))
     )
 ) ENGINE=InnoDB;
 
--- Both ALTER statements are atomic. On subsequent startup only missing upgrades run.
+-- Each ALTER statement is atomic. On subsequent startup only missing upgrades run.
 SET @incident_response_upgrade = IF(
     EXISTS (SELECT 1 FROM information_schema.columns
         WHERE table_schema = DATABASE() AND table_name = 'incident' AND column_name = 'assigned_team'),
@@ -72,3 +95,25 @@ SET @incident_event_upgrade = IF(
 PREPARE incident_event_upgrade FROM @incident_event_upgrade;
 EXECUTE incident_event_upgrade;
 DEALLOCATE PREPARE incident_event_upgrade;
+
+SET @incident_event_items_upgrade = IF(
+    EXISTS (SELECT 1 FROM information_schema.columns
+        WHERE table_schema = DATABASE() AND table_name = 'incident_event' AND column_name = 'response_item_id'),
+    'DO 0',
+    'ALTER TABLE incident_event
+        MODIFY COLUMN event_type ENUM(''CREATED'', ''ALERT_LINKED'', ''RESOLVED'', ''TEAM_ASSIGNED'', ''IMPACT_UPDATED'',
+                                     ''RESPONSE_ITEM_ADDED'', ''RESPONSE_ITEM_STATUS_CHANGED'') NOT NULL,
+        ADD COLUMN response_item_id CHAR(36) CHARACTER SET ascii COLLATE ascii_bin,
+        ADD COLUMN response_kind ENUM(''TASK'', ''MITIGATION''),
+        ADD COLUMN response_summary VARCHAR(500) CHARACTER SET utf8mb4,
+        ADD COLUMN response_status ENUM(''OPEN'', ''IN_PROGRESS'', ''COMPLETED''),
+        ADD CONSTRAINT incident_event_response_item_payload CHECK (
+            ((event_type IN (''RESPONSE_ITEM_ADDED'', ''RESPONSE_ITEM_STATUS_CHANGED'')) = (response_item_id IS NOT NULL))
+            AND ((response_item_id IS NULL) = (response_kind IS NULL))
+            AND ((response_item_id IS NULL) = (response_summary IS NULL))
+            AND ((response_item_id IS NULL) = (response_status IS NULL))
+        )'
+);
+PREPARE incident_event_items_upgrade FROM @incident_event_items_upgrade;
+EXECUTE incident_event_items_upgrade;
+DEALLOCATE PREPARE incident_event_items_upgrade;

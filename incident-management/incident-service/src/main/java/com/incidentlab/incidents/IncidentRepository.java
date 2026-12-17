@@ -27,6 +27,9 @@ class IncidentRepository {
                    created_at, resolved_at, assigned_team, impact_summary
             FROM incident
             """;
+    private static final String SELECT_RESPONSE_ITEM = """
+            SELECT item_id, kind, summary, status FROM incident_response_item WHERE incident_id = :id
+            """;
     private final JdbcClient jdbc;
 
     IncidentRepository(JdbcClient jdbc) {
@@ -89,6 +92,44 @@ class IncidentRepository {
                 .param("id", id.toString()).param("summary", summary).update();
     }
 
+    Optional<ResponseItem> findResponseItem(UUID id, UUID itemId) {
+        return jdbc.sql(SELECT_RESPONSE_ITEM + " AND item_id = :itemId")
+                .param("id", id.toString()).param("itemId", itemId.toString())
+                .query(this::readResponseItem).optional();
+    }
+
+    List<ResponseItem> responseItems(UUID id, int offset, int limit) {
+        return jdbc.sql(SELECT_RESPONSE_ITEM + " ORDER BY created_at, item_id LIMIT :limit OFFSET :offset")
+                .param("id", id.toString()).param("limit", limit).param("offset", offset)
+                .query(this::readResponseItem).list();
+    }
+
+    void insertResponseItem(UUID id, ResponseItem item) {
+        jdbc.sql("""
+                INSERT INTO incident_response_item (incident_id, item_id, kind, summary, status, created_at)
+                VALUES (:id, :itemId, :kind, :summary, :status, UTC_TIMESTAMP(6))
+                """).param("id", id.toString()).param("itemId", item.itemId().toString())
+                .param("kind", item.kind().name()).param("summary", item.summary())
+                .param("status", item.status().name()).update();
+    }
+
+    void updateResponseStatus(UUID id, ResponseItem item) {
+        jdbc.sql("""
+                UPDATE incident_response_item SET status = :status WHERE incident_id = :id AND item_id = :itemId
+                """).param("id", id.toString()).param("itemId", item.itemId().toString())
+                .param("status", item.status().name()).update();
+    }
+
+    void recordResponseItem(UUID id, EventType type, ResponseItem item) {
+        jdbc.sql("""
+                INSERT INTO incident_event (incident_id, event_type, occurred_at, response_item_id,
+                                            response_kind, response_summary, response_status)
+                VALUES (:id, :type, UTC_TIMESTAMP(6), :itemId, :kind, :summary, :status)
+                """).param("id", id.toString()).param("type", type.name())
+                .param("itemId", item.itemId().toString()).param("kind", item.kind().name())
+                .param("summary", item.summary()).param("status", item.status().name()).update();
+    }
+
     void resolve(UUID id) {
         jdbc.sql("""
                 UPDATE incident SET status = 'RESOLVED', resolved_at = UTC_TIMESTAMP(6) WHERE incident_id = :id
@@ -118,14 +159,29 @@ class IncidentRepository {
 
     List<TimelineEntry> timeline(UUID id, long after, int limit) {
         return jdbc.sql("""
-                SELECT event_id, event_type, occurred_at, fingerprint, starts_at, assigned_team, impact_summary
+                SELECT event_id, event_type, occurred_at, fingerprint, starts_at, assigned_team, impact_summary,
+                       response_item_id, response_kind, response_summary, response_status
                 FROM incident_event WHERE incident_id = :id AND event_id > :after
                 ORDER BY event_id LIMIT :limit
                 """).param("id", id.toString()).param("after", after).param("limit", limit)
                 .query((row, rowNumber) -> new TimelineEntry(row.getLong("event_id"),
                         EventType.valueOf(row.getString("event_type")), timestamp(row, "occurred_at"),
                         readAlert(row, "fingerprint", "starts_at"), row.getString("assigned_team"),
-                        row.getString("impact_summary"))).list();
+                        row.getString("impact_summary"), readResponseSnapshot(row))).list();
+    }
+
+    private ResponseItem readResponseItem(ResultSet row, int rowNumber) throws SQLException {
+        return new ResponseItem(UUID.fromString(row.getString("item_id")), ResponseItem.Kind.valueOf(row.getString("kind")),
+                row.getString("summary"), ResponseItem.Status.valueOf(row.getString("status")));
+    }
+
+    private ResponseItem readResponseSnapshot(ResultSet row) throws SQLException {
+        String itemId = row.getString("response_item_id");
+        if (itemId == null) {
+            return null;
+        }
+        return new ResponseItem(UUID.fromString(itemId), ResponseItem.Kind.valueOf(row.getString("response_kind")),
+                row.getString("response_summary"), ResponseItem.Status.valueOf(row.getString("response_status")));
     }
 
     private Incident read(ResultSet row, int rowNumber) throws SQLException {

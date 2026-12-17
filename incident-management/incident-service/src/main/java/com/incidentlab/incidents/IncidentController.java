@@ -87,6 +87,34 @@ class IncidentController {
         return response(incidents.updateImpact(incidentId, request.summary().strip()));
     }
 
+    @PutMapping("/incidents/{incidentId}/response-items/{itemId}")
+    ResponseEntity<ResponseItem> addResponseItem(@PathVariable UUID incidentId, @PathVariable UUID itemId,
+                                                  @Valid @RequestBody ResponseRequest request) {
+        return response(incidents.addResponseItem(incidentId, itemId, request.kind(), request.summary().strip()));
+    }
+
+    @GetMapping("/incidents/{incidentId}/response-items")
+    ResponseEntity<List<ResponseItem>> responseItems(@PathVariable UUID incidentId,
+                                                      @RequestParam(defaultValue = "0") int offset,
+                                                      @RequestParam(defaultValue = "50") int limit) {
+        checkLimit(limit);
+        if (offset < 0) {
+            throw new IncidentService.InvalidRequest();
+        }
+        return response(incidents.responseItems(incidentId, offset, limit));
+    }
+
+    @GetMapping("/incidents/{incidentId}/response-items/{itemId}")
+    ResponseEntity<ResponseItem> responseItem(@PathVariable UUID incidentId, @PathVariable UUID itemId) {
+        return response(incidents.responseItem(incidentId, itemId));
+    }
+
+    @PutMapping("/incidents/{incidentId}/response-items/{itemId}/status")
+    ResponseEntity<ResponseItem> updateResponseStatus(@PathVariable UUID incidentId, @PathVariable UUID itemId,
+                                                       @Valid @RequestBody ResponseStatus request) {
+        return response(incidents.updateResponseStatus(incidentId, itemId, request.status()));
+    }
+
     @PutMapping("/incidents/{incidentId}/resolution")
     ResponseEntity<Incident> resolve(@PathVariable UUID incidentId) {
         return response(incidents.resolve(incidentId));
@@ -111,8 +139,8 @@ class IncidentController {
     }
 
     @ExceptionHandler(IncidentService.NotFound.class)
-    ProblemDetail notFound() {
-        return problem(HttpStatus.NOT_FOUND, "Incident not found.");
+    ProblemDetail notFound(IncidentService.NotFound missing) {
+        return problem(HttpStatus.NOT_FOUND, missing.getMessage());
     }
 
     @ExceptionHandler(IncidentService.Conflict.class)
@@ -153,4 +181,8 @@ class IncidentController {
     record Assignment(@NotBlank @Size(max = 64) @Pattern(regexp = "[a-z0-9]++(?:-[a-z0-9]++)*+") String team) {}
 
     record Impact(@NotBlank @Size(max = 500) String summary) {}
+
+    record ResponseRequest(@NotNull ResponseItem.Kind kind, @NotBlank @Size(max = 500) String summary) {}
+
+    record ResponseStatus(@NotNull ResponseItem.Status status) {}
 }

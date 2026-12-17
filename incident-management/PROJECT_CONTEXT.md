@@ -79,7 +79,8 @@ Start with one investigation agent. Give it narrow read tools for the incident t
 - Five Incident Service integration tests and six Alert Service regression tests passed against disposable MySQL 8.0.41. End-to-end coverage includes creation from an acknowledged alert, linking a second episode, resolution, timeline pagination, and rollback when an episode is already linked.
 - Open incidents support a single owning team slug and a customer-impact summary. Changes and their timeline entries are committed together.
 - Six Alert Service and six Incident Service tests passed on MySQL 8.0.41. An alert-based incident recorded assignment and impact in order, concurrent retries produced one assignment event, and an upgrade preserved existing incident history.
-- The next milestone is response tasks and mitigation tracking, followed by commander recommendations.
+- Open incidents support response tasks and mitigation records. Item creation and status changes record snapshots in the incident timeline in the same transaction.
+- The next milestone is commander recommendations.
 
 ## Handoff and upkeep
 

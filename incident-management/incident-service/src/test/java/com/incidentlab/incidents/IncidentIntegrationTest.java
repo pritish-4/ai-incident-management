@@ -172,6 +172,66 @@ class IncidentIntegrationTest {
         assertThat(timeline.get(4).path("impactSummary").asText()).isEqualTo("Checkout recovered.");
     }
 
+    @Test
+    void tracksResponseItemsWithIncidentScopedIdsAndImmutableTimelineSnapshots() throws Exception {
+        String incident = id(send(create(UUID.randomUUID().toString(), "Orders stalled", null)));
+        String other = id(send(create(UUID.randomUUID().toString(), "Unrelated incident", null)));
+        String itemId = UUID.randomUUID().toString();
+        String endpoint = "response-items/" + itemId;
+        String itemPath = "/incidents/" + incident + "/" + endpoint;
+        var task = Map.of("kind", "TASK", "summary", "Inspect Orders retries");
+
+        var first = HTTP.sendAsync(put(itemPath, task), HttpResponse.BodyHandlers.ofString());
+        var second = HTTP.sendAsync(put(itemPath, task), HttpResponse.BodyHandlers.ofString());
+        assertThat(first.get(10, TimeUnit.SECONDS).statusCode()).isEqualTo(200);
+        assertThat(second.get(10, TimeUnit.SECONDS).statusCode()).isEqualTo(200);
+        assertThat(send(put(itemPath, Map.of("kind", "MITIGATION", "summary", "Inspect Orders retries"))).statusCode())
+                .isEqualTo(409);
+        assertThat(send(get("/incidents/" + other + "/" + endpoint)).statusCode()).isEqualTo(404);
+        assertThat(send(update(other, endpoint + "/status", "status", "COMPLETED")).statusCode()).isEqualTo(404);
+        assertThat(send(put("/incidents/" + other + "/" + endpoint, task)).statusCode()).isEqualTo(200);
+
+        String mitigationPath = "/incidents/" + incident + "/response-items/" + UUID.randomUUID();
+        assertThat(send(put(mitigationPath, Map.of("kind", "MITIGATION", "summary", " "))).statusCode())
+                .isEqualTo(400);
+        assertThat(read(put(mitigationPath, Map.of("kind", "MITIGATION", "summary", "Restore Payments")))
+                .path("kind").asText()).isEqualTo("MITIGATION");
+        assertThat(read(get("/incidents/" + incident + "/response-items"))).hasSize(2);
+        assertThat(read(get("/incidents/" + incident + "/response-items?offset=1&limit=1"))).hasSize(1);
+
+        String status = endpoint + "/status";
+        assertThat(read(update(incident, status, "status", "IN_PROGRESS")).path("status").asText())
+                .isEqualTo("IN_PROGRESS");
+        var complete = HTTP.sendAsync(update(incident, status, "status", "COMPLETED"),
+                HttpResponse.BodyHandlers.ofString());
+        var retry = HTTP.sendAsync(update(incident, status, "status", "COMPLETED"),
+                HttpResponse.BodyHandlers.ofString());
+        assertThat(complete.get(10, TimeUnit.SECONDS).statusCode()).isEqualTo(200);
+        assertThat(retry.get(10, TimeUnit.SECONDS).statusCode()).isEqualTo(200);
+        assertThat(send(update(incident, status, "status", "OPEN")).statusCode()).isEqualTo(409);
+
+        assertThat(send(request("/incidents/" + incident + "/resolution")
+                .PUT(HttpRequest.BodyPublishers.noBody()).build()).statusCode()).isEqualTo(200);
+        assertThat(read(put(itemPath, task)).path("status").asText()).isEqualTo("COMPLETED");
+        assertThat(send(put("/incidents/" + incident + "/response-items/" + UUID.randomUUID(), task)).statusCode())
+                .isEqualTo(409);
+        assertThat(send(put(mitigationPath + "/status", Map.of("status", "COMPLETED"))).statusCode()).isEqualTo(409);
+        assertThat(read(get(itemPath)).path("status").asText()).isEqualTo("COMPLETED");
+
+        var timeline = read(get("/incidents/" + incident + "/timeline"));
+        assertThat(types(timeline)).containsExactly("CREATED", "RESPONSE_ITEM_ADDED", "RESPONSE_ITEM_ADDED",
+                "RESPONSE_ITEM_STATUS_CHANGED", "RESPONSE_ITEM_STATUS_CHANGED", "RESOLVED");
+        assertThat(timeline.get(0).has("responseItem")).isFalse();
+        assertThat(timeline.get(1).path("responseItem").path("status").asText()).isEqualTo("OPEN");
+        assertThat(timeline.get(3).path("responseItem").path("status").asText()).isEqualTo("IN_PROGRESS");
+        assertThat(timeline.get(4).path("responseItem").path("status").asText()).isEqualTo("COMPLETED");
+    }
+
+    private HttpRequest put(String path, Map<String, String> fields) throws Exception {
+        return request(path).header("Content-Type", "application/json")
+                .PUT(HttpRequest.BodyPublishers.ofString(json.writeValueAsString(fields))).build();
+    }
+
     private HttpRequest update(String id, String endpoint, String property, String value) throws Exception {
         String body = json.writeValueAsString(Map.of(property, value));
         return request("/incidents/" + id + "/" + endpoint).header("Content-Type", "application/json")
