@@ -1,0 +1,126 @@
+package com.incidentlab.incidents;
+
+import com.incidentlab.incidents.Incident.Creation;
+import com.incidentlab.incidents.Incident.EventType;
+import com.incidentlab.incidents.Incident.Severity;
+import com.incidentlab.incidents.Incident.Status;
+import com.incidentlab.incidents.Incident.TimelineEntry;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.sql.Types;
+import java.time.Instant;
+import java.time.LocalDateTime;
+import java.time.ZoneOffset;
+import java.time.format.DateTimeFormatter;
+import java.time.format.DateTimeFormatterBuilder;
+import java.util.List;
+import java.util.Optional;
+import java.util.UUID;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.stereotype.Repository;
+
+@Repository
+class IncidentRepository {
+    private static final DateTimeFormatter START = new DateTimeFormatterBuilder().appendInstant(9).toFormatter();
+    private static final String SELECT = """
+            SELECT incident_id, title, severity, status, source_fingerprint, source_starts_at, created_at, resolved_at
+            FROM incident
+            """;
+    private final JdbcClient jdbc;
+
+    IncidentRepository(JdbcClient jdbc) {
+        this.jdbc = jdbc;
+    }
+
+    void insert(UUID id, UUID requestKey, Creation input) {
+        var query = jdbc.sql("""
+                INSERT INTO incident (incident_id, request_key, title, severity, status, source_fingerprint,
+                                      source_starts_at, created_at)
+                VALUES (:id, :key, :title, :severity, 'OPEN', :fingerprint, :startsAt, UTC_TIMESTAMP(6))
+                """).param("id", id.toString()).param("key", requestKey.toString())
+                .param("title", input.title()).param("severity", input.severity().name());
+        withAlert(query, input.alert()).update();
+    }
+
+    Optional<Incident> find(UUID id, boolean lock) {
+        return jdbc.sql(SELECT + " WHERE incident_id = :id" + (lock ? " FOR UPDATE" : ""))
+                .param("id", id.toString()).query(this::read).optional();
+    }
+
+    Optional<Incident> findByRequestKey(UUID key, boolean lock) {
+        return jdbc.sql(SELECT + " WHERE request_key = :key" + (lock ? " FOR UPDATE" : ""))
+                .param("key", key.toString()).query(this::read).optional();
+    }
+
+    List<Incident> recent(int limit) {
+        return jdbc.sql(SELECT + " ORDER BY created_at DESC, incident_id DESC LIMIT :limit")
+                .param("limit", limit).query(this::read).list();
+    }
+
+    Optional<UUID> linkOwner(AlertReference alert, boolean lock) {
+        return withAlert(jdbc.sql("""
+                SELECT incident_id FROM incident_alert WHERE fingerprint = :fingerprint AND starts_at = :startsAt
+                """ + (lock ? " FOR UPDATE" : "")), alert)
+                .query((row, rowNumber) -> UUID.fromString(row.getString("incident_id"))).optional();
+    }
+
+    void link(UUID id, AlertReference alert) {
+        withAlert(jdbc.sql("""
+                INSERT INTO incident_alert (incident_id, fingerprint, starts_at) VALUES (:id, :fingerprint, :startsAt)
+                """).param("id", id.toString()), alert).update();
+    }
+
+    List<AlertReference> linkedAlerts(UUID id, int offset, int limit) {
+        return jdbc.sql("""
+                SELECT fingerprint, starts_at FROM incident_alert WHERE incident_id = :id
+                ORDER BY fingerprint, starts_at LIMIT :limit OFFSET :offset
+                """).param("id", id.toString()).param("limit", limit).param("offset", offset)
+                .query((row, rowNumber) -> readAlert(row, "fingerprint", "starts_at")).list();
+    }
+
+    void resolve(UUID id) {
+        jdbc.sql("""
+                UPDATE incident SET status = 'RESOLVED', resolved_at = UTC_TIMESTAMP(6) WHERE incident_id = :id
+                """).param("id", id.toString()).update();
+    }
+
+    void record(UUID id, EventType type, AlertReference alert) {
+        withAlert(jdbc.sql("""
+                INSERT INTO incident_event (incident_id, event_type, occurred_at, fingerprint, starts_at)
+                VALUES (:id, :type, UTC_TIMESTAMP(6), :fingerprint, :startsAt)
+                """).param("id", id.toString()).param("type", type.name()), alert).update();
+    }
+
+    List<TimelineEntry> timeline(UUID id, long after, int limit) {
+        return jdbc.sql("""
+                SELECT event_id, event_type, occurred_at, fingerprint, starts_at
+                FROM incident_event WHERE incident_id = :id AND event_id > :after
+                ORDER BY event_id LIMIT :limit
+                """).param("id", id.toString()).param("after", after).param("limit", limit)
+                .query((row, rowNumber) -> new TimelineEntry(row.getLong("event_id"),
+                        EventType.valueOf(row.getString("event_type")), timestamp(row, "occurred_at"),
+                        readAlert(row, "fingerprint", "starts_at"))).list();
+    }
+
+    private Incident read(ResultSet row, int rowNumber) throws SQLException {
+        return new Incident(UUID.fromString(row.getString("incident_id")), row.getString("title"),
+                Severity.valueOf(row.getString("severity")), Status.valueOf(row.getString("status")),
+                readAlert(row, "source_fingerprint", "source_starts_at"),
+                timestamp(row, "created_at"), timestamp(row, "resolved_at"));
+    }
+
+    private JdbcClient.StatementSpec withAlert(JdbcClient.StatementSpec query, AlertReference alert) {
+        return query.param("fingerprint", alert == null ? null : alert.fingerprint(), Types.CHAR)
+                .param("startsAt", alert == null ? null : START.format(alert.startsAt()), Types.CHAR);
+    }
+
+    private AlertReference readAlert(ResultSet row, String fingerprintColumn, String startColumn) throws SQLException {
+        String fingerprint = row.getString(fingerprintColumn);
+        return fingerprint == null ? null : new AlertReference(fingerprint, Instant.parse(row.getString(startColumn)));
+    }
+
+    private Instant timestamp(ResultSet row, String column) throws SQLException {
+        LocalDateTime value = row.getObject(column, LocalDateTime.class);
+        return value == null ? null : value.toInstant(ZoneOffset.UTC);
+    }
+}

@@ -71,9 +71,13 @@ Start with one investigation agent. Give it narrow read tools for the incident t
 - [Orders Service](orders-service/README.md) coordinates the local checkout on port 8083. It accepts idempotent submissions, exposes status, and drives reservation, payment authorization, inventory commit, and compensation through a durable worker.
 - Seven Orders integration tests passed with live Inventory and Payments on disposable MySQL 8.0.41 schemas. A scheduled checkout smoke test recovered from a payment timeout and confirmed one authorization and one stock deduction.
 - [Local monitoring](monitoring/README.md) exposes Orders checkout duration, retries, pending count, and oldest pending age. Prometheus forwards stalled-checkout and unavailable-telemetry alerts to the local Alertmanager. A disposable checkout fired the stalled alert while Payments was offline, then confirmed and cleared the alert after Payments restarted.
-- [Alert Service](alert-service/README.md) stores firing and resolved Alertmanager notifications in MySQL, deduplicates retries by fingerprint and start time, and exposes a read-only alert inbox.
+- [Alert Service](alert-service/README.md) stores firing and resolved Alertmanager notifications in MySQL, deduplicates retries by fingerprint and start time, and exposes an alert inbox.
 - Four Alert Service integration tests passed against disposable MySQL 8.0.41. Live Alertmanager firing and resolved deliveries updated the same stored episode.
-- The next milestone is alert acknowledgement and incident triage.
+- Alert triage records acknowledgement and dismissal per episode. Operators can filter the inbox by triage status. Webhook updates and recurring episodes preserve independent source and triage lifecycles.
+- Six Alert Service integration tests passed, including competing dismissals and triage preservation across webhook resolution. Startup preserved alerts created under the original schema.
+- [Incident Service](incident-service/README.md) supports manual declaration and creation from an acknowledged alert. It owns single-incident alert links, OPEN and RESOLVED states, and the timeline. Each write and its timeline event persist in one MySQL transaction.
+- Five Incident Service integration tests and six Alert Service regression tests passed against disposable MySQL 8.0.41. End-to-end coverage includes creation from an acknowledged alert, linking a second episode, resolution, timeline pagination, and rollback when an episode is already linked.
+- The next milestone is incident assignment and commander recommendations.
 
 ## Handoff and upkeep
 
