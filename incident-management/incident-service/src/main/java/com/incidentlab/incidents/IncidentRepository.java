@@ -23,7 +23,8 @@ import org.springframework.stereotype.Repository;
 class IncidentRepository {
     private static final DateTimeFormatter START = new DateTimeFormatterBuilder().appendInstant(9).toFormatter();
     private static final String SELECT = """
-            SELECT incident_id, title, severity, status, source_fingerprint, source_starts_at, created_at, resolved_at
+            SELECT incident_id, title, severity, status, source_fingerprint, source_starts_at,
+                   created_at, resolved_at, assigned_team, impact_summary
             FROM incident
             """;
     private final JdbcClient jdbc;
@@ -78,6 +79,16 @@ class IncidentRepository {
                 .query((row, rowNumber) -> readAlert(row, "fingerprint", "starts_at")).list();
     }
 
+    void assign(UUID id, String team) {
+        jdbc.sql("UPDATE incident SET assigned_team = :team WHERE incident_id = :id")
+                .param("id", id.toString()).param("team", team).update();
+    }
+
+    void updateImpact(UUID id, String summary) {
+        jdbc.sql("UPDATE incident SET impact_summary = :summary WHERE incident_id = :id")
+                .param("id", id.toString()).param("summary", summary).update();
+    }
+
     void resolve(UUID id) {
         jdbc.sql("""
                 UPDATE incident SET status = 'RESOLVED', resolved_at = UTC_TIMESTAMP(6) WHERE incident_id = :id
@@ -85,28 +96,44 @@ class IncidentRepository {
     }
 
     void record(UUID id, EventType type, AlertReference alert) {
+        record(id, type, alert, null, null);
+    }
+
+    void recordAssignment(UUID id, String team) {
+        record(id, EventType.TEAM_ASSIGNED, null, team, null);
+    }
+
+    void recordImpact(UUID id, String summary) {
+        record(id, EventType.IMPACT_UPDATED, null, null, summary);
+    }
+
+    private void record(UUID id, EventType type, AlertReference alert, String team, String summary) {
         withAlert(jdbc.sql("""
-                INSERT INTO incident_event (incident_id, event_type, occurred_at, fingerprint, starts_at)
-                VALUES (:id, :type, UTC_TIMESTAMP(6), :fingerprint, :startsAt)
-                """).param("id", id.toString()).param("type", type.name()), alert).update();
+                INSERT INTO incident_event (incident_id, event_type, occurred_at, fingerprint, starts_at,
+                                            assigned_team, impact_summary)
+                VALUES (:id, :type, UTC_TIMESTAMP(6), :fingerprint, :startsAt, :team, :summary)
+                """).param("id", id.toString()).param("type", type.name())
+                .param("team", team, Types.VARCHAR).param("summary", summary, Types.VARCHAR), alert).update();
     }
 
     List<TimelineEntry> timeline(UUID id, long after, int limit) {
         return jdbc.sql("""
-                SELECT event_id, event_type, occurred_at, fingerprint, starts_at
+                SELECT event_id, event_type, occurred_at, fingerprint, starts_at, assigned_team, impact_summary
                 FROM incident_event WHERE incident_id = :id AND event_id > :after
                 ORDER BY event_id LIMIT :limit
                 """).param("id", id.toString()).param("after", after).param("limit", limit)
                 .query((row, rowNumber) -> new TimelineEntry(row.getLong("event_id"),
                         EventType.valueOf(row.getString("event_type")), timestamp(row, "occurred_at"),
-                        readAlert(row, "fingerprint", "starts_at"))).list();
+                        readAlert(row, "fingerprint", "starts_at"), row.getString("assigned_team"),
+                        row.getString("impact_summary"))).list();
     }
 
     private Incident read(ResultSet row, int rowNumber) throws SQLException {
         return new Incident(UUID.fromString(row.getString("incident_id")), row.getString("title"),
                 Severity.valueOf(row.getString("severity")), Status.valueOf(row.getString("status")),
                 readAlert(row, "source_fingerprint", "source_starts_at"),
-                timestamp(row, "created_at"), timestamp(row, "resolved_at"));
+                timestamp(row, "created_at"), timestamp(row, "resolved_at"),
+                row.getString("assigned_team"), row.getString("impact_summary"));
     }
 
     private JdbcClient.StatementSpec withAlert(JdbcClient.StatementSpec query, AlertReference alert) {

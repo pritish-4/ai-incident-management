@@ -77,7 +77,9 @@ Start with one investigation agent. Give it narrow read tools for the incident t
 - Six Alert Service integration tests passed, including competing dismissals and triage preservation across webhook resolution. Startup preserved alerts created under the original schema.
 - [Incident Service](incident-service/README.md) supports manual declaration and creation from an acknowledged alert. It owns single-incident alert links, OPEN and RESOLVED states, and the timeline. Each write and its timeline event persist in one MySQL transaction.
 - Five Incident Service integration tests and six Alert Service regression tests passed against disposable MySQL 8.0.41. End-to-end coverage includes creation from an acknowledged alert, linking a second episode, resolution, timeline pagination, and rollback when an episode is already linked.
-- The next milestone is incident assignment and commander recommendations.
+- Open incidents support a single owning team slug and a customer-impact summary. Changes and their timeline entries are committed together.
+- Six Alert Service and six Incident Service tests passed on MySQL 8.0.41. An alert-based incident recorded assignment and impact in order, concurrent retries produced one assignment event, and an upgrade preserved existing incident history.
+- The next milestone is response tasks and mitigation tracking, followed by commander recommendations.
 
 ## Handoff and upkeep
 

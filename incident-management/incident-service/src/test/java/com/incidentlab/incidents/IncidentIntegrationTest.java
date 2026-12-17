@@ -46,7 +46,7 @@ class IncidentIntegrationTest {
     }
 
     @Test
-    void createsFromAcknowledgedAlertLinksAnotherAndResolvesWithOneEventEach() throws Exception {
+    void createsFromAcknowledgedAlertRecordsResponseAndResolvesWithOneEventEach() throws Exception {
         var primary = alert(true);
         var secondary = alert(true);
         String key = UUID.randomUUID().toString();
@@ -59,6 +59,12 @@ class IncidentIntegrationTest {
         assertThat(send(link(id, secondary)).statusCode()).isEqualTo(200);
         assertThat(read(get("/incidents/" + id + "/alerts"))).hasSize(2);
 
+        assertThat(read(update(id, "assignment", "team", "checkout")).path("assignedTeam").asText())
+                .isEqualTo("checkout");
+        assertThat(read(update(id, "impact", "summary", "Some customers could not submit checkout orders.")).path("impactSummary").asText())
+                .isEqualTo("Some customers could not submit checkout orders.");
+        assertThat(send(update(id, "impact", "summary", "  Some customers could not submit checkout orders.  ")).statusCode()).isEqualTo(200);
+
         var resolved = send(request("/incidents/" + id + "/resolution").PUT(HttpRequest.BodyPublishers.noBody()).build());
         assertThat(json.readTree(resolved.body()).path("status").asText()).isEqualTo("RESOLVED");
         assertThat(send(request("/incidents/" + id + "/resolution").PUT(HttpRequest.BodyPublishers.noBody()).build()).body())
@@ -68,12 +74,15 @@ class IncidentIntegrationTest {
         assertThat(read(get("/incidents/" + id)).path("status").asText()).isEqualTo("RESOLVED");
 
         var timeline = read(get("/incidents/" + id + "/timeline"));
-        assertThat(types(timeline)).containsExactly("CREATED", "ALERT_LINKED", "ALERT_LINKED", "RESOLVED");
+        assertThat(types(timeline)).containsExactly(
+                "CREATED", "ALERT_LINKED", "ALERT_LINKED", "TEAM_ASSIGNED", "IMPACT_UPDATED", "RESOLVED");
         assertThat(timeline.get(1).path("alert").path("fingerprint").asText()).isEqualTo(primary.get("fingerprint"));
         assertThat(timeline.get(2).path("alert").path("fingerprint").asText()).isEqualTo(secondary.get("fingerprint"));
+        assertThat(timeline.get(3).path("assignedTeam").asText()).isEqualTo("checkout");
+        assertThat(timeline.get(4).path("impactSummary").asText()).isEqualTo("Some customers could not submit checkout orders.");
         long cursor = read(get("/incidents/" + id + "/timeline?limit=1")).get(0).path("eventId").asLong();
         assertThat(types(read(get("/incidents/" + id + "/timeline?after=" + cursor))))
-                .containsExactly("ALERT_LINKED", "ALERT_LINKED", "RESOLVED");
+                .containsExactly("ALERT_LINKED", "ALERT_LINKED", "TEAM_ASSIGNED", "IMPACT_UPDATED", "RESOLVED");
     }
 
     @Test
@@ -130,6 +139,43 @@ class IncidentIntegrationTest {
                         {"title":"x","severity":0}
                         """)).build());
         assertThat(invalidBody.statusCode()).isEqualTo(400);
+    }
+
+    @Test
+    void concurrentAssignmentRetriesWriteOneEventAndResolvedIncidentRejectsChanges() throws Exception {
+        String id = id(send(create(UUID.randomUUID().toString(), "Delivery delays", null)));
+        assertThat(send(update(id, "assignment", "team", "Not A Team Slug")).statusCode()).isEqualTo(400);
+        assertThat(send(update(id, "impact", "summary", "x".repeat(501))).statusCode()).isEqualTo(400);
+        assertThat(send(update(id, "impact", "summary", "   ")).statusCode()).isEqualTo(400);
+        assertThat(send(update(UUID.randomUUID().toString(), "assignment", "team", "checkout")).statusCode())
+                .isEqualTo(404);
+
+        var first = HTTP.sendAsync(update(id, "assignment", "team", "checkout"), HttpResponse.BodyHandlers.ofString());
+        var second = HTTP.sendAsync(update(id, "assignment", "team", "checkout"), HttpResponse.BodyHandlers.ofString());
+        assertThat(first.get(10, TimeUnit.SECONDS).statusCode()).isEqualTo(200);
+        assertThat(second.get(10, TimeUnit.SECONDS).statusCode()).isEqualTo(200);
+        assertThat(send(update(id, "assignment", "team", "payments-platform")).statusCode()).isEqualTo(200);
+        assertThat(send(update(id, "impact", "summary", "Some checkouts timed out.")).statusCode()).isEqualTo(200);
+        assertThat(send(update(id, "impact", "summary", "Checkout recovered.")).statusCode()).isEqualTo(200);
+
+        assertThat(send(request("/incidents/" + id + "/resolution").PUT(HttpRequest.BodyPublishers.noBody()).build())
+                .statusCode()).isEqualTo(200);
+        assertThat(send(update(id, "assignment", "team", "checkout")).statusCode()).isEqualTo(409);
+        assertThat(send(update(id, "impact", "summary", "New impact")).statusCode()).isEqualTo(409);
+        assertThat(send(update(id, "assignment", "team", "payments-platform")).statusCode()).isEqualTo(200);
+        var timeline = read(get("/incidents/" + id + "/timeline"));
+        assertThat(types(timeline)).containsExactly(
+                "CREATED", "TEAM_ASSIGNED", "TEAM_ASSIGNED", "IMPACT_UPDATED", "IMPACT_UPDATED", "RESOLVED");
+        assertThat(timeline.get(1).path("assignedTeam").asText()).isEqualTo("checkout");
+        assertThat(timeline.get(2).path("assignedTeam").asText()).isEqualTo("payments-platform");
+        assertThat(timeline.get(3).path("impactSummary").asText()).isEqualTo("Some checkouts timed out.");
+        assertThat(timeline.get(4).path("impactSummary").asText()).isEqualTo("Checkout recovered.");
+    }
+
+    private HttpRequest update(String id, String endpoint, String property, String value) throws Exception {
+        String body = json.writeValueAsString(Map.of(property, value));
+        return request("/incidents/" + id + "/" + endpoint).header("Content-Type", "application/json")
+                .PUT(HttpRequest.BodyPublishers.ofString(body)).build();
     }
 
     private Map<String, String> alert(boolean acknowledge) throws Exception {

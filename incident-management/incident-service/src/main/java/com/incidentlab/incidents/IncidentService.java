@@ -85,6 +85,32 @@ class IncidentService {
         repository.record(id, EventType.ALERT_LINKED, alert);
     }
 
+    Incident assign(UUID id, String team) {
+        return transaction.execute(status -> {
+            Incident locked = repository.find(id, true).orElseThrow(NotFound::new);
+            if (team.equals(locked.assignedTeam())) {
+                return locked;
+            }
+            requireOpen(locked, "Only open incidents can change assignment.");
+            repository.assign(id, team);
+            repository.recordAssignment(id, team);
+            return get(id);
+        });
+    }
+
+    Incident updateImpact(UUID id, String summary) {
+        return transaction.execute(status -> {
+            Incident locked = repository.find(id, true).orElseThrow(NotFound::new);
+            if (summary.equals(locked.impactSummary())) {
+                return locked;
+            }
+            requireOpen(locked, "Only open incidents can change impact.");
+            repository.updateImpact(id, summary);
+            repository.recordImpact(id, summary);
+            return get(id);
+        });
+    }
+
     Incident resolve(UUID id) {
         return transaction.execute(status -> {
             Incident locked = repository.find(id, true).orElseThrow(NotFound::new);
@@ -129,8 +155,12 @@ class IncidentService {
     }
 
     private void requireOpen(Incident incident) {
+        requireOpen(incident, "New alerts can only be linked to open incidents.");
+    }
+
+    private void requireOpen(Incident incident, String detail) {
         if (incident.status() != Status.OPEN) {
-            throw new Conflict("New alerts can only be linked to open incidents.");
+            throw new Conflict(detail);
         }
     }
 

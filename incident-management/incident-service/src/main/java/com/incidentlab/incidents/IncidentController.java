@@ -6,6 +6,7 @@ import com.incidentlab.incidents.Incident.TimelineEntry;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
 import java.net.URI;
 import java.util.List;
@@ -76,6 +77,16 @@ class IncidentController {
         return response(incidents.link(incidentId, AlertReference.parse(fingerprint, startsAt)));
     }
 
+    @PutMapping("/incidents/{incidentId}/assignment")
+    ResponseEntity<Incident> assign(@PathVariable UUID incidentId, @Valid @RequestBody Assignment request) {
+        return response(incidents.assign(incidentId, request.team()));
+    }
+
+    @PutMapping("/incidents/{incidentId}/impact")
+    ResponseEntity<Incident> updateImpact(@PathVariable UUID incidentId, @Valid @RequestBody Impact request) {
+        return response(incidents.updateImpact(incidentId, request.summary().strip()));
+    }
+
     @PutMapping("/incidents/{incidentId}/resolution")
     ResponseEntity<Incident> resolve(@PathVariable UUID incidentId) {
         return response(incidents.resolve(incidentId));
@@ -138,4 +149,8 @@ class IncidentController {
     record Request(@NotBlank @Size(max = 120) String title, @NotNull Severity severity, AlertInput alert) {}
 
     record AlertInput(String fingerprint, String startsAt) {}
+
+    record Assignment(@NotBlank @Size(max = 64) @Pattern(regexp = "[a-z0-9]++(?:-[a-z0-9]++)*+") String team) {}
+
+    record Impact(@NotBlank @Size(max = 500) String summary) {}
 }
