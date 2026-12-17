@@ -115,6 +115,23 @@ class IncidentController {
         return response(incidents.updateResponseStatus(incidentId, itemId, request.status()));
     }
 
+    @GetMapping("/incidents/{incidentId}/commander-recommendation")
+    ResponseEntity<CommanderRecommendation> commanderRecommendation(@PathVariable UUID incidentId) {
+        return response(incidents.commanderRecommendation(incidentId));
+    }
+
+    @PutMapping("/incidents/{incidentId}/commander-recommendation")
+    ResponseEntity<CommanderRecommendation> evaluateCommanderRecommendation(@PathVariable UUID incidentId) {
+        return incidents.evaluateCommanderRecommendation(incidentId).map(this::response)
+                .orElseGet(() -> ResponseEntity.noContent().cacheControl(CacheControl.noStore()).build());
+    }
+
+    @PutMapping("/incidents/{incidentId}/commander-recommendation/decision")
+    ResponseEntity<CommanderRecommendation> decideCommanderRecommendation(@PathVariable UUID incidentId,
+                                                                           @Valid @RequestBody CommanderDecision request) {
+        return response(incidents.decideCommanderRecommendation(incidentId, request.decision()));
+    }
+
     @PutMapping("/incidents/{incidentId}/resolution")
     ResponseEntity<Incident> resolve(@PathVariable UUID incidentId) {
         return response(incidents.resolve(incidentId));
@@ -185,4 +202,6 @@ class IncidentController {
     record ResponseRequest(@NotNull ResponseItem.Kind kind, @NotBlank @Size(max = 500) String summary) {}
 
     record ResponseStatus(@NotNull ResponseItem.Status status) {}
+
+    record CommanderDecision(@NotNull CommanderRecommendation.Decision decision) {}
 }

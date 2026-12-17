@@ -8,6 +8,7 @@ import com.incidentlab.incidents.Incident.TimelineEntry;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Types;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
@@ -128,6 +129,52 @@ class IncidentRepository {
                 """).param("id", id.toString()).param("type", type.name())
                 .param("itemId", item.itemId().toString()).param("kind", item.kind().name())
                 .param("summary", item.summary()).param("status", item.status().name()).update();
+    }
+
+    CommanderRecommendation.Evidence commanderEvidence(Incident incident) {
+        return jdbc.sql("""
+                SELECT UTC_TIMESTAMP(6) AS evaluated_at, COUNT(*) AS linked_alert_count
+                FROM incident_alert WHERE incident_id = :id
+                """).param("id", incident.incidentId().toString())
+                .query((row, rowNumber) -> new CommanderRecommendation.Evidence(incident.severity(),
+                        incident.impactSummary() != null,
+                        Math.max(0, Duration.between(incident.createdAt(), timestamp(row, "evaluated_at")).toSeconds()),
+                        row.getLong("linked_alert_count"))).single();
+    }
+
+    Optional<CommanderRecommendation> findCommanderRecommendation(UUID id) {
+        return jdbc.sql("""
+                SELECT severity, impact_recorded, open_seconds, linked_alert_count, reason, recommended_at,
+                       decision, decided_at
+                FROM incident_commander_recommendation WHERE incident_id = :id
+                """).param("id", id.toString())
+                .query((row, rowNumber) -> {
+                    var evidence = new CommanderRecommendation.Evidence(Severity.valueOf(row.getString("severity")),
+                            row.getBoolean("impact_recorded"), row.getLong("open_seconds"),
+                            row.getLong("linked_alert_count"));
+                    String decision = row.getString("decision");
+                    return new CommanderRecommendation(id, evidence, row.getString("reason"),
+                            timestamp(row, "recommended_at"),
+                            decision == null ? null : CommanderRecommendation.Decision.valueOf(decision),
+                            timestamp(row, "decided_at"));
+                }).optional();
+    }
+
+    void insertCommanderRecommendation(UUID id, CommanderRecommendation.Evidence evidence, String reason) {
+        jdbc.sql("""
+                INSERT INTO incident_commander_recommendation
+                    (incident_id, severity, impact_recorded, open_seconds, linked_alert_count, reason, recommended_at)
+                VALUES (:id, :severity, :impact, :openSeconds, :alertCount, :reason, UTC_TIMESTAMP(6))
+                """).param("id", id.toString()).param("severity", evidence.severity().name())
+                .param("impact", evidence.impactRecorded()).param("openSeconds", evidence.openSeconds())
+                .param("alertCount", evidence.linkedAlertCount()).param("reason", reason).update();
+    }
+
+    void decideCommanderRecommendation(UUID id, CommanderRecommendation.Decision decision) {
+        jdbc.sql("""
+                UPDATE incident_commander_recommendation SET decision = :decision, decided_at = UTC_TIMESTAMP(6)
+                WHERE incident_id = :id
+                """).param("id", id.toString()).param("decision", decision.name()).update();
     }
 
     void resolve(UUID id) {

@@ -5,6 +5,7 @@ import com.incidentlab.incidents.Incident.EventType;
 import com.incidentlab.incidents.Incident.Status;
 import com.incidentlab.incidents.Incident.TimelineEntry;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
@@ -155,6 +156,49 @@ class IncidentService {
     List<ResponseItem> responseItems(UUID id, int offset, int limit) {
         get(id);
         return repository.responseItems(id, offset, limit);
+    }
+
+    Optional<CommanderRecommendation> evaluateCommanderRecommendation(UUID id) {
+        return transaction.execute(status -> {
+            Incident locked = repository.find(id, true).orElseThrow(NotFound::new);
+            var existing = repository.findCommanderRecommendation(id);
+            if (existing.isPresent()) {
+                return existing;
+            }
+            requireOpen(locked, "Only open incidents can receive a commander recommendation.");
+            var evidence = repository.commanderEvidence(locked);
+            var reason = evidence.recommendationReason();
+            if (reason.isEmpty()) {
+                return Optional.empty();
+            }
+            repository.insertCommanderRecommendation(id, evidence, reason.get());
+            repository.record(id, EventType.COMMANDER_RECOMMENDED, null);
+            return Optional.of(commanderRecommendation(id));
+        });
+    }
+
+    CommanderRecommendation commanderRecommendation(UUID id) {
+        return repository.findCommanderRecommendation(id)
+                .orElseThrow(() -> new NotFound("Commander recommendation not found."));
+    }
+
+    CommanderRecommendation decideCommanderRecommendation(UUID id, CommanderRecommendation.Decision decision) {
+        return transaction.execute(status -> {
+            Incident locked = repository.find(id, true).orElseThrow(NotFound::new);
+            var recommendation = commanderRecommendation(id);
+            if (recommendation.decision() == decision) {
+                return recommendation;
+            }
+            if (recommendation.decision() != null) {
+                throw new Conflict("A decision has already been recorded for this commander recommendation.");
+            }
+            requireOpen(locked, "Only open incidents can decide a commander recommendation.");
+            repository.decideCommanderRecommendation(id, decision);
+            var event = decision == CommanderRecommendation.Decision.APPROVED
+                    ? EventType.COMMANDER_RECOMMENDATION_APPROVED : EventType.COMMANDER_RECOMMENDATION_DISMISSED;
+            repository.record(id, event, null);
+            return commanderRecommendation(id);
+        });
     }
 
     Incident resolve(UUID id) {

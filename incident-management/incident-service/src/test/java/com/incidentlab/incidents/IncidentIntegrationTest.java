@@ -227,6 +227,99 @@ class IncidentIntegrationTest {
         assertThat(timeline.get(4).path("responseItem").path("status").asText()).isEqualTo("COMPLETED");
     }
 
+    @Test
+    void savesOneCommanderRecommendationAndLetsOnlyOneConflictingDecisionWin() throws Exception {
+        String incident = id(send(create(UUID.randomUUID().toString(), "Checkout degraded", null)));
+        String recommendationPath = commanderPath(incident);
+
+        assertThat(send(get(recommendationPath)).statusCode()).isEqualTo(404);
+        assertThat(send(evaluateCommander(incident)).statusCode()).isEqualTo(204);
+        assertThat(types(read(get("/incidents/" + incident + "/timeline")))).containsExactly("CREATED");
+        assertThat(send(update(incident, "impact", "summary", "Customers are unable to check out.")).statusCode())
+                .isEqualTo(200);
+
+        var first = HTTP.sendAsync(evaluateCommander(incident), HttpResponse.BodyHandlers.ofString());
+        var second = HTTP.sendAsync(evaluateCommander(incident), HttpResponse.BodyHandlers.ofString());
+        var firstResult = first.get(10, TimeUnit.SECONDS);
+        var secondResult = second.get(10, TimeUnit.SECONDS);
+        assertThat(firstResult.statusCode()).isEqualTo(200);
+        assertThat(secondResult.statusCode()).isEqualTo(200);
+        var saved = json.readTree(firstResult.body());
+        assertThat(json.readTree(secondResult.body())).isEqualTo(saved);
+        assertThat(saved.path("evidence").path("impactRecorded").asBoolean()).isTrue();
+        assertThat(saved.path("reason").asText()).contains("customer-impact")
+                .doesNotContain("Customers are unable to check out");
+        assertThat(send(update(incident, "impact", "summary", "Checkout has recovered.")).statusCode()).isEqualTo(200);
+        assertThat(read(evaluateCommander(incident))).isEqualTo(saved);
+
+        assertThat(send(put(recommendationPath + "/decision", Map.of("decision", "PENDING"))).statusCode())
+                .isEqualTo(400);
+        var approve = HTTP.sendAsync(put(recommendationPath + "/decision", Map.of("decision", "APPROVED")),
+                HttpResponse.BodyHandlers.ofString());
+        var dismiss = HTTP.sendAsync(put(recommendationPath + "/decision", Map.of("decision", "DISMISSED")),
+                HttpResponse.BodyHandlers.ofString());
+        assertThat(List.of(approve.get(10, TimeUnit.SECONDS).statusCode(), dismiss.get(10, TimeUnit.SECONDS).statusCode()))
+                .containsExactlyInAnyOrder(200, 409);
+
+        var decided = read(get(recommendationPath));
+        String decision = decided.path("decision").asText();
+        assertThat(decision).isIn("APPROVED", "DISMISSED");
+        assertThat(decided.path("decidedAt").isTextual()).isTrue();
+        assertThat(decided.path("evidence")).isEqualTo(saved.path("evidence"));
+        assertThat(send(request("/incidents/" + incident + "/resolution")
+                .PUT(HttpRequest.BodyPublishers.noBody()).build()).statusCode()).isEqualTo(200);
+        assertThat(read(put(recommendationPath + "/decision", Map.of("decision", decision)))).isEqualTo(decided);
+        assertThat(types(read(get("/incidents/" + incident + "/timeline")))).containsExactly(
+                "CREATED", "IMPACT_UPDATED", "COMMANDER_RECOMMENDED", "IMPACT_UPDATED",
+                "COMMANDER_RECOMMENDATION_" + decision, "RESOLVED");
+    }
+
+    @Test
+    void evaluatesSeverityAgeAndAlertThresholdsForTheRequestedIncident() throws Exception {
+        String critical = id(send(create(UUID.randomUUID().toString(), "Critical outage", "CRITICAL", null)));
+        var immediate = read(evaluateCommander(critical));
+        assertThat(immediate.path("evidence").path("severity").asText()).isEqualTo("CRITICAL");
+        assertThat(immediate.path("evidence").path("linkedAlertCount").asLong()).isZero();
+
+        String aged = id(send(create(UUID.randomUUID().toString(), "Persistent outage", null)));
+        assertThat(send(put(commanderPath(aged) + "/decision", Map.of("decision", "APPROVED"))).statusCode())
+                .isEqualTo(404);
+        ageIncident(aged);
+        assertThat(read(evaluateCommander(aged)).path("evidence").path("openSeconds").asLong()).isGreaterThanOrEqualTo(900);
+
+        String linked = id(send(create(UUID.randomUUID().toString(), "Multiple alerts", alert(true))));
+        assertThat(send(evaluateCommander(linked)).statusCode()).isEqualTo(204);
+        assertThat(send(link(linked, alert(true))).statusCode()).isEqualTo(200);
+        assertThat(read(evaluateCommander(linked)).path("evidence").path("linkedAlertCount").asLong()).isEqualTo(2);
+
+        String medium = id(send(create(UUID.randomUUID().toString(), "Long-running report", "MEDIUM", null)));
+        ageIncident(medium);
+        assertThat(send(update(medium, "impact", "summary", "A subset of customers is affected.")).statusCode())
+                .isEqualTo(200);
+        assertThat(send(evaluateCommander(medium)).statusCode()).isEqualTo(204);
+
+        assertThat(send(request("/incidents/" + critical + "/resolution")
+                .PUT(HttpRequest.BodyPublishers.noBody()).build()).statusCode()).isEqualTo(200);
+        assertThat(send(put(commanderPath(critical) + "/decision", Map.of("decision", "APPROVED"))).statusCode())
+                .isEqualTo(409);
+        assertThat(send(request("/incidents/" + medium + "/resolution")
+                .PUT(HttpRequest.BodyPublishers.noBody()).build()).statusCode()).isEqualTo(200);
+        assertThat(send(evaluateCommander(medium)).statusCode()).isEqualTo(409);
+    }
+
+    private void ageIncident(String id) {
+        jdbc.sql("UPDATE incident SET created_at = UTC_TIMESTAMP(6) - INTERVAL 15 MINUTE WHERE incident_id = ?")
+                .param(id).update();
+    }
+
+    private String commanderPath(String id) {
+        return "/incidents/" + id + "/commander-recommendation";
+    }
+
+    private HttpRequest evaluateCommander(String id) {
+        return request(commanderPath(id)).PUT(HttpRequest.BodyPublishers.noBody()).build();
+    }
+
     private HttpRequest put(String path, Map<String, String> fields) throws Exception {
         return request(path).header("Content-Type", "application/json")
                 .PUT(HttpRequest.BodyPublishers.ofString(json.writeValueAsString(fields))).build();
@@ -256,7 +349,11 @@ class IncidentIntegrationTest {
     }
 
     private HttpRequest create(String key, String title, Map<String, String> alert) throws Exception {
-        var body = json.createObjectNode().put("title", title).put("severity", "HIGH");
+        return create(key, title, "HIGH", alert);
+    }
+
+    private HttpRequest create(String key, String title, String severity, Map<String, String> alert) throws Exception {
+        var body = json.createObjectNode().put("title", title).put("severity", severity);
         if (alert != null) {
             body.set("alert", json.valueToTree(alert));
         }

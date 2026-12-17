@@ -36,11 +36,26 @@ CREATE TABLE IF NOT EXISTS incident_response_item (
     FOREIGN KEY (incident_id) REFERENCES incident(incident_id)
 ) ENGINE=InnoDB;
 
+CREATE TABLE IF NOT EXISTS incident_commander_recommendation (
+    incident_id CHAR(36) CHARACTER SET ascii COLLATE ascii_bin PRIMARY KEY,
+    severity ENUM('LOW', 'MEDIUM', 'HIGH', 'CRITICAL') NOT NULL,
+    impact_recorded BOOLEAN NOT NULL,
+    open_seconds BIGINT UNSIGNED NOT NULL,
+    linked_alert_count BIGINT UNSIGNED NOT NULL,
+    reason VARCHAR(300) CHARACTER SET utf8mb4 NOT NULL,
+    recommended_at DATETIME(6) NOT NULL,
+    decision ENUM('APPROVED', 'DISMISSED'),
+    decided_at DATETIME(6),
+    FOREIGN KEY (incident_id) REFERENCES incident(incident_id),
+    CHECK ((decision IS NULL) = (decided_at IS NULL))
+) ENGINE=InnoDB;
+
 CREATE TABLE IF NOT EXISTS incident_event (
     event_id BIGINT AUTO_INCREMENT PRIMARY KEY,
     incident_id CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
     event_type ENUM('CREATED', 'ALERT_LINKED', 'RESOLVED', 'TEAM_ASSIGNED', 'IMPACT_UPDATED',
-                    'RESPONSE_ITEM_ADDED', 'RESPONSE_ITEM_STATUS_CHANGED') NOT NULL,
+                    'RESPONSE_ITEM_ADDED', 'RESPONSE_ITEM_STATUS_CHANGED', 'COMMANDER_RECOMMENDED',
+                    'COMMANDER_RECOMMENDATION_APPROVED', 'COMMANDER_RECOMMENDATION_DISMISSED') NOT NULL,
     occurred_at DATETIME(6) NOT NULL,
     fingerprint CHAR(16) CHARACTER SET ascii COLLATE ascii_bin,
     starts_at CHAR(30) CHARACTER SET ascii COLLATE ascii_bin,
@@ -117,3 +132,18 @@ SET @incident_event_items_upgrade = IF(
 PREPARE incident_event_items_upgrade FROM @incident_event_items_upgrade;
 EXECUTE incident_event_items_upgrade;
 DEALLOCATE PREPARE incident_event_items_upgrade;
+
+SET @incident_event_commander_upgrade = IF(
+    EXISTS (SELECT 1 FROM information_schema.columns
+        WHERE table_schema = DATABASE() AND table_name = 'incident_event' AND column_name = 'event_type'
+        AND LOCATE('COMMANDER_RECOMMENDATION_DISMISSED', UPPER(column_type)) > 0),
+    'DO 0',
+    'ALTER TABLE incident_event
+        MODIFY COLUMN event_type ENUM(''CREATED'', ''ALERT_LINKED'', ''RESOLVED'', ''TEAM_ASSIGNED'', ''IMPACT_UPDATED'',
+                                     ''RESPONSE_ITEM_ADDED'', ''RESPONSE_ITEM_STATUS_CHANGED'',
+                                     ''COMMANDER_RECOMMENDED'', ''COMMANDER_RECOMMENDATION_APPROVED'',
+                                     ''COMMANDER_RECOMMENDATION_DISMISSED'') NOT NULL'
+);
+PREPARE incident_event_commander_upgrade FROM @incident_event_commander_upgrade;
+EXECUTE incident_event_commander_upgrade;
+DEALLOCATE PREPARE incident_event_commander_upgrade;

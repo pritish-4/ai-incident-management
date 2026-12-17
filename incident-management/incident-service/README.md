@@ -60,6 +60,20 @@ Send `PUT /incidents/{incidentId}/response-items/{itemId}/status` with `{"status
 
 List items with `GET /incidents/{incidentId}/response-items` using optional `offset` and `limit`, or append the item UUID to look up one item. The timeline records `RESPONSE_ITEM_ADDED` and `RESPONSE_ITEM_STATUS_CHANGED` with a snapshot of the item at the time of the event.
 
+## Review commander recommendations
+
+Send a bodyless `PUT /incidents/{incidentId}/commander-recommendation` to evaluate an open incident. These are the initial rules for the local demo.
+
+| Severity | When the service recommends involving a commander |
+| --- | --- |
+| `CRITICAL` | Immediately on evaluation |
+| `HIGH` | A customer-impact summary is recorded, the incident has been open for at least 15 minutes, or at least two alert episodes are linked |
+| `LOW` or `MEDIUM` | No recommendation |
+
+A qualifying evaluation returns HTTP 200 and saves the reason and evidence. An ineligible evaluation returns HTTP 204 and can be retried as the incident develops. Once saved, the recommendation can be read with GET at the same path and repeated evaluations return the saved evidence. GET returns HTTP 404 before a recommendation exists.
+
+To record a decision, send `PUT /incidents/{incidentId}/commander-recommendation/decision` with either `{"decision":"APPROVED"}` or `{"decision":"DISMISSED"}`. A recommendation accepts one decision while the incident is open. An identical retry returns the saved decision, and a conflicting decision returns HTTP 409. The timeline records the recommendation and decision. Approval records the operator's decision to involve a commander. Person selection and notification belong to later work.
+
 ## Run integration tests
 
 Use disposable MySQL schemas for Incident and Alert. Start the Alert Service against its test schema. In the Incident test terminal, set `INCIDENTS_TEST_DB_URL` and `INCIDENTS_TEST_ALERTS_URL`, then provide `INCIDENTS_DB_USER` and `INCIDENTS_DB_PASSWORD` and run `mvn test`. The suite creates fixture incidents and alert episodes in those test schemas. Maven skips it when either test URL is absent.

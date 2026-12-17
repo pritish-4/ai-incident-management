@@ -23,5 +23,6 @@ record Incident(UUID incidentId, String title, Severity severity, Status status,
                          @JsonInclude(JsonInclude.Include.NON_NULL) ResponseItem responseItem) {}
 
     enum EventType { CREATED, ALERT_LINKED, RESOLVED, TEAM_ASSIGNED, IMPACT_UPDATED,
-        RESPONSE_ITEM_ADDED, RESPONSE_ITEM_STATUS_CHANGED }
+        RESPONSE_ITEM_ADDED, RESPONSE_ITEM_STATUS_CHANGED, COMMANDER_RECOMMENDED,
+        COMMANDER_RECOMMENDATION_APPROVED, COMMANDER_RECOMMENDATION_DISMISSED }
 }
