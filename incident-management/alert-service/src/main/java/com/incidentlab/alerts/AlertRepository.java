@@ -12,6 +12,7 @@ import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeFormatterBuilder;
 import java.util.List;
 import java.util.Optional;
+import java.util.UUID;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
 
@@ -31,21 +32,31 @@ class AlertRepository {
     }
 
     void save(AlertEpisode alert) {
+        String startsAt = TIMESTAMP.format(alert.startsAt());
+        String deliveryId = UUID.randomUUID().toString();
         jdbc.sql("""
-                INSERT INTO alert_episode (fingerprint, starts_at, alert_name, service, severity, status, resolved_at)
-                VALUES (:fingerprint, :startsAt, :alertName, :service, :severity, :status, :resolvedAt)
+                INSERT INTO alert_episode (fingerprint, starts_at, alert_name, service, severity, status,
+                                           resolved_at, first_delivery_id)
+                VALUES (:fingerprint, :startsAt, :alertName, :service, :severity, :status, :resolvedAt, :deliveryId)
                 ON DUPLICATE KEY UPDATE
                     status = IF(status = 'RESOLVED', status, :status),
                     resolved_at = COALESCE(resolved_at, :resolvedAt)
                 """)
-                .param("fingerprint", alert.fingerprint())
-                .param("startsAt", TIMESTAMP.format(alert.startsAt()))
-                .param("alertName", alert.alertName())
-                .param("service", alert.service(), Types.VARCHAR)
-                .param("severity", alert.severity(), Types.VARCHAR)
-                .param("status", alert.status().name())
+                .param("fingerprint", alert.fingerprint()).param("startsAt", startsAt)
+                .param("alertName", alert.alertName()).param("service", alert.service(), Types.VARCHAR)
+                .param("severity", alert.severity(), Types.VARCHAR).param("status", alert.status().name())
                 .param("resolvedAt", alert.resolvedAt() == null ? null : TIMESTAMP.format(alert.resolvedAt()), Types.CHAR)
-                .update();
+                .param("deliveryId", deliveryId).update();
+        if (alert.status() == Status.FIRING) {
+            // The upsert preserves the original delivery ID on duplicates, including concurrent retries.
+            jdbc.sql("""
+                    INSERT INTO alert_notification_outbox (fingerprint, starts_at, occurred_at)
+                    SELECT fingerprint, starts_at, UTC_TIMESTAMP(6)
+                    FROM alert_episode
+                    WHERE fingerprint = :fingerprint AND starts_at = :startsAt AND first_delivery_id = :deliveryId
+                    """).param("fingerprint", alert.fingerprint()).param("startsAt", startsAt)
+                    .param("deliveryId", deliveryId).update();
+        }
     }
 
     List<AlertEpisode> recent(Status status, AlertTriage.Status triageStatus, int limit) {
