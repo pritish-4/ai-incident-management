@@ -147,3 +147,10 @@ SET @incident_event_commander_upgrade = IF(
 PREPARE incident_event_commander_upgrade FROM @incident_event_commander_upgrade;
 EXECUTE incident_event_commander_upgrade;
 DEALLOCATE PREPARE incident_event_commander_upgrade;
+
+CREATE TABLE IF NOT EXISTS incident_notification_outbox (
+    event_id BIGINT AUTO_INCREMENT PRIMARY KEY,
+    incident_id CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NOT NULL UNIQUE,
+    occurred_at DATETIME(6) NOT NULL,
+    FOREIGN KEY (incident_id) REFERENCES incident_commander_recommendation(incident_id)
+) ENGINE=InnoDB;

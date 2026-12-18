@@ -177,6 +177,13 @@ class IncidentRepository {
                 """).param("id", id.toString()).param("decision", decision.name()).update();
     }
 
+    void enqueueCommanderNotification(UUID id) {
+        jdbc.sql("""
+                INSERT INTO incident_notification_outbox (incident_id, occurred_at)
+                VALUES (:id, UTC_TIMESTAMP(6))
+                """).param("id", id.toString()).update();
+    }
+
     void resolve(UUID id) {
         jdbc.sql("""
                 UPDATE incident SET status = 'RESOLVED', resolved_at = UTC_TIMESTAMP(6) WHERE incident_id = :id

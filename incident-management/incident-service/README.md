@@ -74,6 +74,8 @@ A qualifying evaluation returns HTTP 200 and saves the reason and evidence. An i
 
 To record a decision, send `PUT /incidents/{incidentId}/commander-recommendation/decision` with either `{"decision":"APPROVED"}` or `{"decision":"DISMISSED"}`. A recommendation accepts one decision while the incident is open. An identical retry returns the saved decision, and a conflicting decision returns HTTP 409. The timeline records the recommendation and decision. Approval records the operator's decision to involve a commander. Person selection and notification belong to later work.
 
+Approving a recommendation also writes one row to `incident_notification_outbox` in the same transaction as the decision and its timeline event. The row carries the source event ID, incident ID, and enqueue time for a future Kafka publisher.
+
 ## Run integration tests
 
 Use disposable MySQL schemas for Incident and Alert. Start the Alert Service against its test schema. In the Incident test terminal, set `INCIDENTS_TEST_DB_URL` and `INCIDENTS_TEST_ALERTS_URL`, then provide `INCIDENTS_DB_USER` and `INCIDENTS_DB_PASSWORD` and run `mvn test`. The suite creates fixture incidents and alert episodes in those test schemas. Maven skips it when either test URL is absent.

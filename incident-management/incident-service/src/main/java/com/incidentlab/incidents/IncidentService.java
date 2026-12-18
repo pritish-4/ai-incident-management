@@ -197,6 +197,9 @@ class IncidentService {
             var event = decision == CommanderRecommendation.Decision.APPROVED
                     ? EventType.COMMANDER_RECOMMENDATION_APPROVED : EventType.COMMANDER_RECOMMENDATION_DISMISSED;
             repository.record(id, event, null);
+            if (decision == CommanderRecommendation.Decision.APPROVED) {
+                repository.enqueueCommanderNotification(id);
+            }
             return commanderRecommendation(id);
         });
     }

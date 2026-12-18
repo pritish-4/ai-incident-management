@@ -307,6 +307,30 @@ class IncidentIntegrationTest {
         assertThat(send(evaluateCommander(medium)).statusCode()).isEqualTo(409);
     }
 
+    @Test
+    void onlyCommanderApprovalQueuesOneNotification() throws Exception {
+        String approved = id(send(create(UUID.randomUUID().toString(), "Approved escalation", "CRITICAL", null)));
+        assertThat(send(evaluateCommander(approved)).statusCode()).isEqualTo(200);
+        assertThat(commanderNotificationCount(approved)).isZero();
+        var approval = put(commanderPath(approved) + "/decision", Map.of("decision", "APPROVED"));
+        var first = HTTP.sendAsync(approval, HttpResponse.BodyHandlers.ofString());
+        var second = HTTP.sendAsync(approval, HttpResponse.BodyHandlers.ofString());
+        assertThat(first.get(10, TimeUnit.SECONDS).statusCode()).isEqualTo(200);
+        assertThat(second.get(10, TimeUnit.SECONDS).statusCode()).isEqualTo(200);
+        assertThat(commanderNotificationCount(approved)).isEqualTo(1);
+
+        String dismissed = id(send(create(UUID.randomUUID().toString(), "Dismissed escalation", "CRITICAL", null)));
+        assertThat(send(evaluateCommander(dismissed)).statusCode()).isEqualTo(200);
+        assertThat(send(put(commanderPath(dismissed) + "/decision", Map.of("decision", "DISMISSED"))).statusCode())
+                .isEqualTo(200);
+        assertThat(commanderNotificationCount(dismissed)).isZero();
+    }
+
+    private int commanderNotificationCount(String id) {
+        return jdbc.sql("SELECT COUNT(*) FROM incident_notification_outbox WHERE incident_id = ?")
+                .param(id).query(Integer.class).single();
+    }
+
     private void ageIncident(String id) {
         jdbc.sql("UPDATE incident SET created_at = UTC_TIMESTAMP(6) - INTERVAL 15 MINUTE WHERE incident_id = ?")
                 .param(id).update();
