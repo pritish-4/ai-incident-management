@@ -13,6 +13,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.Test;
@@ -21,6 +22,9 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.kafka.core.DefaultKafkaProducerFactory;
+import org.springframework.kafka.core.KafkaTemplate;
+import org.springframework.kafka.support.SendResult;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 
@@ -324,6 +328,40 @@ class IncidentIntegrationTest {
         assertThat(send(put(commanderPath(dismissed) + "/decision", Map.of("decision", "DISMISSED"))).statusCode())
                 .isEqualTo(200);
         assertThat(commanderNotificationCount(dismissed)).isZero();
+    }
+
+    @Test
+    void publishesCommanderApprovalWithAStableIdAndMinimalPayload() throws Exception {
+        String incident = id(send(create(UUID.randomUUID().toString(), "Approved escalation", "CRITICAL", null)));
+        assertThat(send(evaluateCommander(incident)).statusCode()).isEqualTo(200);
+        assertThat(send(put(commanderPath(incident) + "/decision", Map.of("decision", "APPROVED"))).statusCode())
+                .isEqualTo(200);
+        long eventId = jdbc.sql("SELECT event_id FROM incident_notification_outbox WHERE incident_id = ?")
+                .param(incident).query(Long.class).single();
+        String expectedKey = "incident-service:" + eventId;
+        var sent = new ArrayList<String>();
+        var kafka = new KafkaTemplate<String, String>(new DefaultKafkaProducerFactory<>(Map.of())) {
+            @Override
+            public CompletableFuture<SendResult<String, String>> send(String topic, String key, String value) {
+                if (expectedKey.equals(key)) {
+                    sent.add(value);
+                }
+                return CompletableFuture.completedFuture(null);
+            }
+        };
+        var publisher = new NotificationPublisher(jdbc, kafka, json, "incident-notifications.v1");
+        publisher.publishPending();
+        publisher.publishPending();
+
+        assertThat(sent).hasSize(1);
+        var payload = json.readTree(sent.getFirst());
+        assertThat(payload.path("eventId").asText()).isEqualTo(expectedKey);
+        assertThat(payload.path("eventType").asText()).isEqualTo("COMMANDER_RECOMMENDATION_APPROVED");
+        assertThat(payload.path("incidentId").asText()).isEqualTo(incident);
+        assertThat(payload.path("occurredAt").asText()).isNotBlank();
+        assertThat(payload.size()).isEqualTo(4);
+        assertThat(jdbc.sql("SELECT published_at IS NOT NULL FROM incident_notification_outbox WHERE event_id = ?")
+                .param(eventId).query(Boolean.class).single()).isTrue();
     }
 
     private int commanderNotificationCount(String id) {

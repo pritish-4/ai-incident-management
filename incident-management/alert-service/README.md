@@ -54,7 +54,7 @@ The inbox accepts triageStatus=NEW, triageStatus=ACKNOWLEDGED, or triageStatus=D
 
 ## Notification events
 
-The first firing delivery for a new episode writes one row to `alert_notification_outbox` in the same transaction as the episode. Existing episodes, resolved-first deliveries, and webhook retries do not enqueue an event. Each row carries the source event ID, fingerprint, start time, and enqueue time. The outbox is the input for a future Kafka publisher.
+The first firing delivery for a new episode writes one row to `alert_notification_outbox` in the same transaction as the episode. Existing episodes, resolved-first deliveries, and webhook retries do not enqueue an event. Each row carries the source event ID, fingerprint, start time, and enqueue time. Follow the [Kafka publisher setup](../monitoring/notification-publishing.md) to enable delivery.
 
 ## Run integration tests
 
