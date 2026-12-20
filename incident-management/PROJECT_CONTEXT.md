@@ -53,7 +53,7 @@ Orders persists each checkout step and schedules retries in MySQL. Workers recla
 
 1. Prometheus detects checkout symptoms such as elevated error rate, latency, or dependency failures. Alertmanager groups notifications and sends them to the Alert Service.
 2. Notify the engineer first. The engineer acknowledges and triages the alert, then dismisses it, links it to an existing incident, or explicitly declares a new incident. Support manual declaration for issues reported outside monitoring.
-3. Assign the incident to one team. The system recommends a commander based on a combination of severity, customer impact, duration, and related alerts. It shows the reason and records the engineer's approval or dismissal. Thresholds and recipient routing without an on-call schedule are open design decisions.
+3. Assign the incident to one team. The system recommends a commander based on a combination of severity, customer impact, duration, and related alerts. It shows the reason and records the engineer's approval or dismissal. The local workflow saves the evidence when an operator evaluates an eligible incident and records the decision when the operator responds. Commander selection and routing without an on-call schedule are open design decisions.
 4. For a serious incident, the commander coordinates the response, assigns tasks and tracks impact. Engineers investigate, record evidence, apply mitigations, and verify recovery. The shared timeline records the decisions and actions.
 5. Resolve the incident after recovery has been verified. Keep email delivery asynchronous, using a simulated inbox for the local demo.
 
@@ -77,7 +77,11 @@ Start with one investigation agent. Give it narrow read tools for the incident t
 - Six Alert Service integration tests passed, including competing dismissals and triage preservation across webhook resolution. Startup preserved alerts created under the original schema.
 - [Incident Service](incident-service/README.md) supports manual declaration and creation from an acknowledged alert. It owns single-incident alert links, OPEN and RESOLVED states, and the timeline. Each write and its timeline event persist in one MySQL transaction.
 - Five Incident Service integration tests and six Alert Service regression tests passed against disposable MySQL 8.0.41. End-to-end coverage includes creation from an acknowledged alert, linking a second episode, resolution, timeline pagination, and rollback when an episode is already linked.
-- The next milestone is incident assignment and commander recommendations.
+- Open incidents support a single owning team slug and a customer-impact summary. Changes and their timeline entries are committed together.
+- Six Alert Service and six Incident Service tests passed on MySQL 8.0.41. An alert-based incident recorded assignment and impact in order, concurrent retries produced one assignment event, and an upgrade preserved existing incident history.
+- Open incidents support response tasks and mitigation records. Item creation and status changes record snapshots in the incident timeline in the same transaction.
+- Commander recommendations now use explicit severity, impact, age, and linked-alert rules. The Incident Service saves the evaluation evidence and reason, then records one approval or dismissal on the timeline. Commander identity and notification routing remain open.
+- The Alert and Incident services store notification events in transactional outboxes. The first firing delivery for a new alert episode queues an engineer notification event. Approval of a commander recommendation queues a commander notification event. Kafka publishing, recipient selection, and local email delivery are the next steps.
 
 ## Handoff and upkeep
 

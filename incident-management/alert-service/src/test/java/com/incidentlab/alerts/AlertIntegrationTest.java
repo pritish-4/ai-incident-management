@@ -60,6 +60,7 @@ class AlertIntegrationTest {
         assertThat(first.get(10, TimeUnit.SECONDS).statusCode()).isEqualTo(204);
         assertThat(second.get(10, TimeUnit.SECONDS).statusCode()).isEqualTo(204);
         assertThat(count()).isEqualTo(1);
+        assertThat(notificationCount()).isEqualTo(1);
         var alerts = list("?status=FIRING&limit=100");
         assertThat(alerts.toString()).doesNotContain("ignored-annotation", "generatorURL");
         var alert = matching(alerts);
@@ -82,8 +83,24 @@ class AlertIntegrationTest {
         assertThat(send(post(envelope(notification("firing", "2026-12-15T00:02:00Z",
                 "2026-12-15T00:03:00Z")))).statusCode()).isEqualTo(204);
         assertThat(count()).isEqualTo(2);
+        assertThat(notificationCount()).isEqualTo(2);
         assertThat(matching(list("?status=FIRING&limit=100")).path("startsAt").asText())
                 .isEqualTo("2026-12-15T00:02:00Z");
+    }
+
+    @Test
+    void resolvedFirstAndLegacyEpisodesDoNotQueueNotifications() throws Exception {
+        assertThat(send(post(envelope(notification("resolved", START, END)))).statusCode()).isEqualTo(204);
+        assertThat(send(post(envelope(notification("firing", START, END)))).statusCode()).isEqualTo(204);
+
+        String legacyStart = "2026-12-15T00:02:00Z";
+        jdbc.sql("""
+                INSERT INTO alert_episode (fingerprint, starts_at, alert_name, status)
+                VALUES (?, '2026-12-15T00:02:00.000000000Z', 'LegacyAlert', 'FIRING')
+                """).param(fingerprint).update();
+        assertThat(send(post(envelope(notification("firing", legacyStart, END)))).statusCode()).isEqualTo(204);
+        assertThat(count()).isEqualTo(2);
+        assertThat(notificationCount()).isZero();
     }
 
     @Test
@@ -221,6 +238,11 @@ class AlertIntegrationTest {
             }
         }
         throw new AssertionError("Expected alert was missing from the inbox");
+    }
+
+    private int notificationCount() {
+        return jdbc.sql("SELECT COUNT(*) FROM alert_notification_outbox WHERE fingerprint = ?")
+                .param(fingerprint).query(Integer.class).single();
     }
 
     private int count() {

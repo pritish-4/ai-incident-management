@@ -4,7 +4,7 @@ The Alert Service accepts Alertmanager v4 webhooks on `http://127.0.0.1:8084/web
 
 ## Start the service
 
-Create a dedicated `incident_alerts` schema in MySQL Workbench. The application account needs CREATE, REFERENCES, SELECT, INSERT, and UPDATE in that schema. The service creates its tables at startup. Existing episodes appear as NEW in triage until acknowledged.
+Create a dedicated `incident_alerts` schema in MySQL Workbench. The application account needs CREATE, REFERENCES, SELECT, INSERT, and UPDATE in that schema. The service creates its tables at startup. For an existing schema, start a single instance with ALTER permission on first startup to add the delivery marker. Existing episodes appear as NEW in triage until acknowledged.
 
 From the repository root, run in PowerShell. If Maven is unavailable on PATH, set `$alertsMaven` to the full path to IntelliJ's bundled `mvn.cmd`.
 
@@ -51,6 +51,10 @@ Copy the fingerprint and UTC startsAt timestamp of an episode from the inbox. In
 Use DUPLICATE, EXPECTED, or NO_ACTION_NEEDED for reason. A repeated action returns the stored result. Dismissing before acknowledgement or trying to change a saved dismissal reason returns 409. An unknown episode returns 404.
 
 The inbox accepts triageStatus=NEW, triageStatus=ACKNOWLEDGED, or triageStatus=DISMISSED alongside the source status filter. Alertmanager resolution and operator triage each retain their own status and timestamps. Use the API on the trusted loopback stack. Operator identity and incident creation or linking belong to the next phase.
+
+## Notification events
+
+The first firing delivery for a new episode writes one row to `alert_notification_outbox` in the same transaction as the episode. Existing episodes, resolved-first deliveries, and webhook retries do not enqueue an event. Each row carries the source event ID, fingerprint, start time, and enqueue time. The outbox is the input for a future Kafka publisher.
 
 ## Run integration tests
 
