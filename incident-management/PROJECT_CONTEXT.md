@@ -81,7 +81,7 @@ Start with one investigation agent. Give it narrow read tools for the incident t
 - Six Alert Service and six Incident Service tests passed on MySQL 8.0.41. An alert-based incident recorded assignment and impact in order, concurrent retries produced one assignment event, and an upgrade preserved existing incident history.
 - Open incidents support response tasks and mitigation records. Item creation and status changes record snapshots in the incident timeline in the same transaction.
 - Commander recommendations now use explicit severity, impact, age, and linked-alert rules. The Incident Service saves the evaluation evidence and reason, then records one approval or dismissal on the timeline. Commander identity and notification routing remain open.
-- The Alert and Incident services store notification events in transactional outboxes. The first firing delivery for a new alert episode queues an engineer notification event. Approval of a commander recommendation queues a commander notification event. Kafka publishing, recipient selection, and local email delivery are the next steps.
+- The Alert and Incident services store notification events in transactional outboxes. The first firing delivery for a new alert episode queues an engineer notification event. Approval of a commander recommendation queues a commander notification event. Optional publishers send pending events to Kafka with stable, source-qualified IDs and mark them published after broker acknowledgement. Recipient selection and local email delivery are the next steps.
 
 ## Handoff and upkeep
 

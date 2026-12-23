@@ -152,5 +152,21 @@ CREATE TABLE IF NOT EXISTS incident_notification_outbox (
     event_id BIGINT AUTO_INCREMENT PRIMARY KEY,
     incident_id CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NOT NULL UNIQUE,
     occurred_at DATETIME(6) NOT NULL,
+    published_at DATETIME(6),
+    retry_at DATETIME(6),
+    INDEX pending_notification_events (published_at, event_id),
     FOREIGN KEY (incident_id) REFERENCES incident_commander_recommendation(incident_id)
 ) ENGINE=InnoDB;
+
+SET @notification_publisher_upgrade = IF(
+    EXISTS (SELECT 1 FROM information_schema.columns
+        WHERE table_schema = DATABASE() AND table_name = 'incident_notification_outbox' AND column_name = 'published_at'),
+    'DO 0',
+    'ALTER TABLE incident_notification_outbox
+        ADD COLUMN published_at DATETIME(6),
+        ADD COLUMN retry_at DATETIME(6),
+        ADD INDEX pending_notification_events (published_at, event_id)'
+);
+PREPARE notification_publisher_upgrade FROM @notification_publisher_upgrade;
+EXECUTE notification_publisher_upgrade;
+DEALLOCATE PREPARE notification_publisher_upgrade;
