@@ -30,6 +30,7 @@ import org.springframework.test.context.DynamicPropertySource;
 
 @EnabledIfEnvironmentVariable(named = "INCIDENTS_TEST_DB_URL", matches = ".+")
 @EnabledIfEnvironmentVariable(named = "INCIDENTS_TEST_ALERTS_URL", matches = ".+")
+@EnabledIfEnvironmentVariable(named = "INCIDENT_TEST_ACCESS_TOKEN", matches = ".+")
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 class IncidentIntegrationTest {
     private static final HttpClient HTTP = HttpClient.newHttpClient();
@@ -437,7 +438,12 @@ class IncidentIntegrationTest {
     }
 
     private HttpRequest.Builder http(String url) {
-        return HttpRequest.newBuilder(URI.create(url)).timeout(Duration.ofSeconds(10));
+        var uri = URI.create(url);
+        var request = HttpRequest.newBuilder(uri).timeout(Duration.ofSeconds(10));
+        if (!"/webhooks/alertmanager".equals(uri.getPath())) {
+            request.header("Authorization", "Bearer " + System.getenv("INCIDENT_TEST_ACCESS_TOKEN"));
+        }
+        return request;
     }
 
     private HttpResponse<String> send(HttpRequest request) throws Exception {

@@ -36,6 +36,7 @@ import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 
 @EnabledIfEnvironmentVariable(named = "ALERTS_TEST_DB_URL", matches = ".+")
+@EnabledIfEnvironmentVariable(named = "INCIDENT_TEST_ACCESS_TOKEN", matches = ".+")
 @EmbeddedKafka(kraft = true, partitions = 1, topics = "incident-notifications.v1")
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 class AlertIntegrationTest {
@@ -227,7 +228,11 @@ class AlertIntegrationTest {
     }
 
     private HttpRequest.Builder request(String path) {
-        return HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + path)).timeout(Duration.ofSeconds(10));
+        var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + path)).timeout(Duration.ofSeconds(10));
+        if (path.startsWith("/alerts")) {
+            request.header("Authorization", "Bearer " + System.getenv("INCIDENT_TEST_ACCESS_TOKEN"));
+        }
+        return request;
     }
 
     private HttpRequest post(String body) {

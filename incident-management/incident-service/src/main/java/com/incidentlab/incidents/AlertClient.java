@@ -1,11 +1,15 @@
 package com.incidentlab.incidents;
 
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
+import java.net.URI;
+import java.net.URISyntaxException;
 import java.net.http.HttpClient;
 import java.time.Duration;
 import java.time.Instant;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.client.JdkClientHttpRequestFactory;
+import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.HttpClientErrorException;
 import org.springframework.web.client.RestClient;
@@ -16,10 +20,36 @@ class AlertClient {
     private final RestClient alerts;
 
     AlertClient(RestClient.Builder builder, @Value("${incidents.alerts-url}") String baseUrl) {
-        var http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(1)).build();
+        var endpoint = trustedEndpoint(baseUrl);
+        var http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(1))
+                .followRedirects(HttpClient.Redirect.NEVER).build();
         var requests = new JdkClientHttpRequestFactory(http);
         requests.setReadTimeout(Duration.ofSeconds(2));
-        alerts = builder.baseUrl(baseUrl).requestFactory(requests).build();
+        alerts = builder.baseUrl(endpoint.toString()).requestFactory(requests)
+                .requestInterceptor((request, body, execution) -> {
+                    if (SecurityContextHolder.getContext().getAuthentication() instanceof JwtAuthenticationToken jwt) {
+                        request.getHeaders().setBearerAuth(jwt.getToken().getTokenValue());
+                    }
+                    return execution.execute(request, body);
+                }).build();
+    }
+
+    private static URI trustedEndpoint(String baseUrl) {
+        URI endpoint;
+        try {
+            endpoint = new URI(baseUrl);
+        } catch (URISyntaxException invalid) {
+            throw new IllegalArgumentException("Invalid Alert Service URL.");
+        }
+        String host = endpoint.getHost();
+        boolean loopback = "127.0.0.1".equals(host) || "[::1]".equals(host) || "localhost".equalsIgnoreCase(host);
+        boolean supportedScheme = "https".equalsIgnoreCase(endpoint.getScheme())
+                || (loopback && "http".equalsIgnoreCase(endpoint.getScheme()));
+        if (host == null || !supportedScheme || endpoint.getUserInfo() != null
+                || endpoint.getQuery() != null || endpoint.getFragment() != null) {
+            throw new IllegalArgumentException("Use HTTPS or a loopback HTTP URL for the Alert Service.");
+        }
+        return endpoint;
     }
 
     void requireAcknowledged(AlertReference reference) {
