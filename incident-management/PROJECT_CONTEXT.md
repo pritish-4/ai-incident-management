@@ -83,6 +83,9 @@ Start with one investigation agent. Give it narrow read tools for the incident t
 - Commander recommendations now use explicit severity, impact, age, and linked-alert rules. The Incident Service saves the evaluation evidence and reason, then records one approval or dismissal on the timeline. Commander identity and notification routing remain open.
 - The Alert and Incident services store notification events in transactional outboxes. The first firing delivery for a new alert episode queues an engineer notification event. Approval of a commander recommendation queues a commander notification event. Optional publishers send pending events to Kafka with stable, source-qualified IDs and mark them published after broker acknowledgement. Recipient selection and local email delivery are the next steps.
 
+- The [Incident Console](incident-console/README.md) brings alert triage, incident declaration and linking, commander recommendations, resolution, and timeline review into the local browser workflow. The Alert and Incident APIs validate Keycloak access tokens for operator routes. Both incident roles can manage alerts and incidents, and the commander role can decide recommendations. Alertmanager still delivers directly to the loopback webhook.
+- Chrome verified Keycloak login and logout, alert acknowledgement, incident declaration and linking, commander approval, and the resolution timeline. An operator's direct decision request returned HTTP 403. Nine Alert Service tests and twelve Incident Service tests passed against disposable MySQL schemas with Keycloak access tokens.
+
 ## Handoff and upkeep
 
 Treat the source code and tests as authoritative for current behavior. When a change affects service boundaries, contracts, incident workflows, the stack, verified milestones, or open decisions, update this brief in the same task. Follow the workspace-root `AGENTS.md` for implementation, testing, separate security review, and follow-up on findings.
