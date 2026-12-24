@@ -11,8 +11,12 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.util.ArrayList;
+import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
+import org.apache.kafka.common.serialization.StringDeserializer;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -21,10 +25,19 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.kafka.core.DefaultKafkaConsumerFactory;
+import org.springframework.kafka.core.DefaultKafkaProducerFactory;
+import org.springframework.kafka.core.KafkaTemplate;
+import org.springframework.kafka.support.SendResult;
+import org.springframework.kafka.test.EmbeddedKafkaBroker;
+import org.springframework.kafka.test.context.EmbeddedKafka;
+import org.springframework.kafka.test.utils.KafkaTestUtils;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 
 @EnabledIfEnvironmentVariable(named = "ALERTS_TEST_DB_URL", matches = ".+")
+@EnabledIfEnvironmentVariable(named = "INCIDENT_TEST_ACCESS_TOKEN", matches = ".+")
+@EmbeddedKafka(kraft = true, partitions = 1, topics = "incident-notifications.v1")
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 class AlertIntegrationTest {
     private static final HttpClient HTTP = HttpClient.newHttpClient();
@@ -36,6 +49,8 @@ class AlertIntegrationTest {
     @LocalServerPort int port;
     @Autowired JdbcClient jdbc;
     @Autowired ObjectMapper json;
+    @Autowired KafkaTemplate<String, String> kafka;
+    @Autowired EmbeddedKafkaBroker broker;
 
     @DynamicPropertySource
     static void database(DynamicPropertyRegistry properties) {
@@ -60,6 +75,7 @@ class AlertIntegrationTest {
         assertThat(first.get(10, TimeUnit.SECONDS).statusCode()).isEqualTo(204);
         assertThat(second.get(10, TimeUnit.SECONDS).statusCode()).isEqualTo(204);
         assertThat(count()).isEqualTo(1);
+        assertThat(notificationCount()).isEqualTo(1);
         var alerts = list("?status=FIRING&limit=100");
         assertThat(alerts.toString()).doesNotContain("ignored-annotation", "generatorURL");
         var alert = matching(alerts);
@@ -82,8 +98,24 @@ class AlertIntegrationTest {
         assertThat(send(post(envelope(notification("firing", "2026-12-15T00:02:00Z",
                 "2026-12-15T00:03:00Z")))).statusCode()).isEqualTo(204);
         assertThat(count()).isEqualTo(2);
+        assertThat(notificationCount()).isEqualTo(2);
         assertThat(matching(list("?status=FIRING&limit=100")).path("startsAt").asText())
                 .isEqualTo("2026-12-15T00:02:00Z");
+    }
+
+    @Test
+    void resolvedFirstAndLegacyEpisodesDoNotQueueNotifications() throws Exception {
+        assertThat(send(post(envelope(notification("resolved", START, END)))).statusCode()).isEqualTo(204);
+        assertThat(send(post(envelope(notification("firing", START, END)))).statusCode()).isEqualTo(204);
+
+        String legacyStart = "2026-12-15T00:02:00Z";
+        jdbc.sql("""
+                INSERT INTO alert_episode (fingerprint, starts_at, alert_name, status)
+                VALUES (?, '2026-12-15T00:02:00.000000000Z', 'LegacyAlert', 'FIRING')
+                """).param(fingerprint).update();
+        assertThat(send(post(envelope(notification("firing", legacyStart, END)))).statusCode()).isEqualTo(204);
+        assertThat(count()).isEqualTo(2);
+        assertThat(notificationCount()).isZero();
     }
 
     @Test
@@ -196,7 +228,11 @@ class AlertIntegrationTest {
     }
 
     private HttpRequest.Builder request(String path) {
-        return HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + path)).timeout(Duration.ofSeconds(10));
+        var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + path)).timeout(Duration.ofSeconds(10));
+        if (path.startsWith("/alerts")) {
+            request.header("Authorization", "Bearer " + System.getenv("INCIDENT_TEST_ACCESS_TOKEN"));
+        }
+        return request;
     }
 
     private HttpRequest post(String body) {
@@ -221,6 +257,58 @@ class AlertIntegrationTest {
             }
         }
         throw new AssertionError("Expected alert was missing from the inbox");
+    }
+
+    @Test
+    void retriesAnUnacknowledgedNotificationAndMarksItAfterKafkaAcceptsIt() throws Exception {
+        assertThat(send(post(envelope(notification("firing", START, END)))).statusCode()).isEqualTo(204);
+        String topic = "incident-notifications.v1";
+        var observedKeys = new ArrayList<String>();
+        var failedKafka = new KafkaTemplate<String, String>(new DefaultKafkaProducerFactory<>(Map.of())) {
+            @Override
+            public CompletableFuture<SendResult<String, String>> send(String topic, String key, String value) {
+                observedKeys.add(key);
+                return CompletableFuture.failedFuture(new org.apache.kafka.common.errors.TimeoutException());
+            }
+        };
+        var failingPublisher = new NotificationPublisher(jdbc, failedKafka, json, topic);
+        failingPublisher.publishPending();
+        failingPublisher.publishPending();
+        assertThat(observedKeys).hasSize(1);
+        assertThat(jdbc.sql("""
+                SELECT published_at IS NULL AND retry_at > UTC_TIMESTAMP(6)
+                FROM alert_notification_outbox WHERE fingerprint = ?
+                """).param(fingerprint).query(Boolean.class).single()).isTrue();
+
+        jdbc.sql("UPDATE alert_notification_outbox SET retry_at = UTC_TIMESTAMP(6) WHERE fingerprint = ?")
+                .param(fingerprint).update();
+        var publisher = new NotificationPublisher(jdbc, kafka, json, topic);
+        publisher.publishPending();
+        publisher.publishPending();
+
+        assertThat(jdbc.sql("""
+                SELECT published_at IS NOT NULL AND retry_at IS NULL
+                FROM alert_notification_outbox WHERE fingerprint = ?
+                """).param(fingerprint).query(Boolean.class).single()).isTrue();
+
+        var factory = new DefaultKafkaConsumerFactory<>(
+                KafkaTestUtils.consumerProps(UUID.randomUUID().toString(), "false", broker),
+                new StringDeserializer(), new StringDeserializer());
+        try (var consumer = factory.createConsumer()) {
+            broker.consumeFromAnEmbeddedTopic(consumer, topic);
+            var message = KafkaTestUtils.getSingleRecord(consumer, topic, Duration.ofSeconds(10));
+            var payload = json.readTree(message.value());
+            assertThat(message.key()).isEqualTo(observedKeys.getFirst());
+            assertThat(payload.path("eventId").asText()).isEqualTo(message.key());
+            assertThat(payload.path("eventType").asText()).isEqualTo("ALERT_FIRING");
+            assertThat(payload.path("fingerprint").asText()).isEqualTo(fingerprint);
+            assertThat(payload.path("startsAt").asText()).isEqualTo(START);
+        }
+    }
+
+    private int notificationCount() {
+        return jdbc.sql("SELECT COUNT(*) FROM alert_notification_outbox WHERE fingerprint = ?")
+                .param(fingerprint).query(Integer.class).single();
     }
 
     private int count() {

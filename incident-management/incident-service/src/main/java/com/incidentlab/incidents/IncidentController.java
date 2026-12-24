@@ -6,6 +6,7 @@ import com.incidentlab.incidents.Incident.TimelineEntry;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
 import java.net.URI;
 import java.util.List;
@@ -76,6 +77,61 @@ class IncidentController {
         return response(incidents.link(incidentId, AlertReference.parse(fingerprint, startsAt)));
     }
 
+    @PutMapping("/incidents/{incidentId}/assignment")
+    ResponseEntity<Incident> assign(@PathVariable UUID incidentId, @Valid @RequestBody Assignment request) {
+        return response(incidents.assign(incidentId, request.team()));
+    }
+
+    @PutMapping("/incidents/{incidentId}/impact")
+    ResponseEntity<Incident> updateImpact(@PathVariable UUID incidentId, @Valid @RequestBody Impact request) {
+        return response(incidents.updateImpact(incidentId, request.summary().strip()));
+    }
+
+    @PutMapping("/incidents/{incidentId}/response-items/{itemId}")
+    ResponseEntity<ResponseItem> addResponseItem(@PathVariable UUID incidentId, @PathVariable UUID itemId,
+                                                  @Valid @RequestBody ResponseRequest request) {
+        return response(incidents.addResponseItem(incidentId, itemId, request.kind(), request.summary().strip()));
+    }
+
+    @GetMapping("/incidents/{incidentId}/response-items")
+    ResponseEntity<List<ResponseItem>> responseItems(@PathVariable UUID incidentId,
+                                                      @RequestParam(defaultValue = "0") int offset,
+                                                      @RequestParam(defaultValue = "50") int limit) {
+        checkLimit(limit);
+        if (offset < 0) {
+            throw new IncidentService.InvalidRequest();
+        }
+        return response(incidents.responseItems(incidentId, offset, limit));
+    }
+
+    @GetMapping("/incidents/{incidentId}/response-items/{itemId}")
+    ResponseEntity<ResponseItem> responseItem(@PathVariable UUID incidentId, @PathVariable UUID itemId) {
+        return response(incidents.responseItem(incidentId, itemId));
+    }
+
+    @PutMapping("/incidents/{incidentId}/response-items/{itemId}/status")
+    ResponseEntity<ResponseItem> updateResponseStatus(@PathVariable UUID incidentId, @PathVariable UUID itemId,
+                                                       @Valid @RequestBody ResponseStatus request) {
+        return response(incidents.updateResponseStatus(incidentId, itemId, request.status()));
+    }
+
+    @GetMapping("/incidents/{incidentId}/commander-recommendation")
+    ResponseEntity<CommanderRecommendation> commanderRecommendation(@PathVariable UUID incidentId) {
+        return response(incidents.commanderRecommendation(incidentId));
+    }
+
+    @PutMapping("/incidents/{incidentId}/commander-recommendation")
+    ResponseEntity<CommanderRecommendation> evaluateCommanderRecommendation(@PathVariable UUID incidentId) {
+        return incidents.evaluateCommanderRecommendation(incidentId).map(this::response)
+                .orElseGet(() -> ResponseEntity.noContent().cacheControl(CacheControl.noStore()).build());
+    }
+
+    @PutMapping("/incidents/{incidentId}/commander-recommendation/decision")
+    ResponseEntity<CommanderRecommendation> decideCommanderRecommendation(@PathVariable UUID incidentId,
+                                                                           @Valid @RequestBody CommanderDecision request) {
+        return response(incidents.decideCommanderRecommendation(incidentId, request.decision()));
+    }
+
     @PutMapping("/incidents/{incidentId}/resolution")
     ResponseEntity<Incident> resolve(@PathVariable UUID incidentId) {
         return response(incidents.resolve(incidentId));
@@ -100,8 +156,8 @@ class IncidentController {
     }
 
     @ExceptionHandler(IncidentService.NotFound.class)
-    ProblemDetail notFound() {
-        return problem(HttpStatus.NOT_FOUND, "Incident not found.");
+    ProblemDetail notFound(IncidentService.NotFound missing) {
+        return problem(HttpStatus.NOT_FOUND, missing.getMessage());
     }
 
     @ExceptionHandler(IncidentService.Conflict.class)
@@ -138,4 +194,14 @@ class IncidentController {
     record Request(@NotBlank @Size(max = 120) String title, @NotNull Severity severity, AlertInput alert) {}
 
     record AlertInput(String fingerprint, String startsAt) {}
+
+    record Assignment(@NotBlank @Size(max = 64) @Pattern(regexp = "[a-z0-9]++(?:-[a-z0-9]++)*+") String team) {}
+
+    record Impact(@NotBlank @Size(max = 500) String summary) {}
+
+    record ResponseRequest(@NotNull ResponseItem.Kind kind, @NotBlank @Size(max = 500) String summary) {}
+
+    record ResponseStatus(@NotNull ResponseItem.Status status) {}
+
+    record CommanderDecision(@NotNull CommanderRecommendation.Decision decision) {}
 }

@@ -1,10 +1,10 @@
 # Alert Service
 
-The Alert Service accepts Alertmanager v4 webhooks on `http://127.0.0.1:8084/webhooks/alertmanager` and provides an alert inbox at `GET /alerts`. It is intended for trusted local use on loopback.
+The Alert Service accepts Alertmanager v4 webhooks on `http://127.0.0.1:8084/webhooks/alertmanager` and provides an alert inbox at `GET /alerts`. It is intended for trusted local use on loopback. Configure the [Incident Console realm](../incident-console/README.md) and send a Keycloak bearer access token with an incident operator or commander role for all `/alerts` requests, including the Postman walkthrough. The loopback webhook continues to accept direct Alertmanager deliveries.
 
 ## Start the service
 
-Create a dedicated `incident_alerts` schema in MySQL Workbench. The application account needs CREATE, REFERENCES, SELECT, INSERT, and UPDATE in that schema. The service creates its tables at startup. Existing episodes appear as NEW in triage until acknowledged.
+Create a dedicated `incident_alerts` schema in MySQL Workbench. The application account needs CREATE, REFERENCES, SELECT, INSERT, and UPDATE in that schema. The service creates its tables at startup. For an existing schema, start a single instance with ALTER permission on first startup to add the delivery marker. Existing episodes appear as NEW in triage until acknowledged.
 
 From the repository root, run in PowerShell. If Maven is unavailable on PATH, set `$alertsMaven` to the full path to IntelliJ's bundled `mvn.cmd`.
 
@@ -36,7 +36,7 @@ The inbox returns the most recently received alert episodes first. The optional 
 
 Each episode is identified by the Alertmanager fingerprint and the exact start instant. Repeated deliveries update the same episode. Resolution is terminal for an episode, so a delayed firing notification leaves it resolved. A different start instant opens a new episode. The service stores the name, service, and severity labels along with lifecycle timestamps.
 
-The webhook accepts up to 100 alerts and 256 KiB per batch. An invalid notification rejects the entire batch. If MySQL cannot persist a batch, the service returns HTTP 503 so the sender can retry. For shared use, the webhook and inbox need authentication and an access policy.
+The webhook accepts up to 100 alerts and 256 KiB per batch. An invalid notification rejects the entire batch. If MySQL cannot persist a batch, the service returns HTTP 503 so the sender can retry.
 
 ## Acknowledge and dismiss an alert
 
@@ -50,8 +50,12 @@ Copy the fingerprint and UTC startsAt timestamp of an episode from the inbox. In
 
 Use DUPLICATE, EXPECTED, or NO_ACTION_NEEDED for reason. A repeated action returns the stored result. Dismissing before acknowledgement or trying to change a saved dismissal reason returns 409. An unknown episode returns 404.
 
-The inbox accepts triageStatus=NEW, triageStatus=ACKNOWLEDGED, or triageStatus=DISMISSED alongside the source status filter. Alertmanager resolution and operator triage each retain their own status and timestamps. Use the API on the trusted loopback stack. Operator identity and incident creation or linking belong to the next phase.
+The inbox accepts triageStatus=NEW, triageStatus=ACKNOWLEDGED, or triageStatus=DISMISSED alongside the source status filter. Alertmanager resolution and operator triage each retain their own status and timestamps. Use the Incident Console to declare an incident from an acknowledged episode or link it to an open incident.
+
+## Notification events
+
+The first firing delivery for a new episode writes one row to `alert_notification_outbox` in the same transaction as the episode. Existing episodes, resolved-first deliveries, and webhook retries do not enqueue an event. Each row carries the source event ID, fingerprint, start time, and enqueue time. Follow the [Kafka publisher setup](../monitoring/notification-publishing.md) to enable delivery.
 
 ## Run integration tests
 
-Create a disposable `incident_alerts_test` schema and grant DELETE to the test account for fixture cleanup. Set `ALERTS_TEST_DB_URL` and use the credential prompts above with `& $alertsMaven test` in place of startup. Maven skips the suite when that URL is absent.
+Create a disposable `incident_alerts_test` schema and grant DELETE to the test account for fixture cleanup. Set `ALERTS_TEST_DB_URL`, set `INCIDENT_TEST_ACCESS_TOKEN` to a fresh access token from the configured realm with an incident role, and use the credential prompts above with `& $alertsMaven test` in place of startup. Enter the token through a secure input prompt and clear the environment variable after the run. Maven skips the MySQL suite when either the URL or token is absent.
