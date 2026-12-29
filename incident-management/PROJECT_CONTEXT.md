@@ -59,7 +59,7 @@ Orders persists each checkout step and schedules retries in MySQL. Workers recla
 
 ## Agent after the core product
 
-Start with one investigation agent. Give it narrow read tools for the incident timeline, metrics, logs, deployments, and runbooks as those sources become available. Have it produce an evidence-backed hypothesis, state what it could not verify, and propose a next action. Keep operational changes behind operator approval. Evaluate the agent on simulated incidents with known causes and check evidence accuracy, recovery behavior, and unsupported recommendations. Framework and model selection are open.
+The read-only investigation workflow is available from the Incident Console and `POST /incidents/{incidentId}/investigation` with a configured Codex CLI or Ollama backend. It reads a bounded incident timeline, linked alerts, and Orders metrics from Prometheus. The model selects from hypotheses supported by the available evidence. The report cites the evidence, states limitations, and suggests an operator check. The service performs no operational actions. Logs, deployments, and runbooks are future evidence sources. The [Incident Service README](incident-service/README.md#investigate-a-checkout-incident) describes sign-in, setup, and the simulated Payments outage acceptance scenario.
 
 ## Implementation status
 

@@ -76,6 +76,41 @@ To record a decision, send `PUT /incidents/{incidentId}/commander-recommendation
 
 Approving a recommendation also writes one row to `incident_notification_outbox` in the same transaction as the decision and its timeline event. The row carries the source event ID, incident ID, and enqueue time for the [Kafka publisher](../monitoring/notification-publishing.md).
 
+## Investigate a checkout incident
+
+The console's **Investigate incident** button calls `POST /incidents/{incidentId}/investigation`. Either incident role can request a report. The report includes a hypothesis, one suggested operator check, references to the evidence supporting the hypothesis, and limitations. The request does not write incident state or trigger the proposed check.
+
+For the Windows demo, the investigation can use the native Codex CLI or a local Ollama model. A configured Codex executable takes precedence. The existing incident workflow can run with investigation disabled.
+
+### Use Codex with your ChatGPT sign-in
+
+Install the [Codex CLI](https://learn.chatgpt.com/docs/cli) and use its native `codex.exe`. Set the two investigation variables in the PowerShell session that will start the Incident Service. This example uses the Windows x64 npm installation under `IncidentLabCodex`. Adjust the executable path for a different install location.
+
+```powershell
+$env:INVESTIGATION_CODEX_EXECUTABLE = Join-Path $env:LOCALAPPDATA 'IncidentLabCodex\cli\node_modules\@openai\codex-win32-x64\vendor\x86_64-pc-windows-msvc\bin\codex.exe'
+$env:INVESTIGATION_CODEX_HOME = Join-Path $env:LOCALAPPDATA 'IncidentLabCodex\home'
+New-Item -ItemType Directory -Force -Path $env:INVESTIGATION_CODEX_HOME | Out-Null
+$env:CODEX_HOME = $env:INVESTIGATION_CODEX_HOME
+& $env:INVESTIGATION_CODEX_EXECUTABLE login status
+if ($LASTEXITCODE -ne 0) { & $env:INVESTIGATION_CODEX_EXECUTABLE login }
+```
+
+Run `login status` again to confirm sign-in. If you start the service through IntelliJ, set the two `INVESTIGATION_CODEX_*` variables in its run configuration and run it as the same Windows user who signed in. Keep the dedicated Codex home outside the repository and use it only for authentication. The service rejects global instructions in that profile. Codex sends the limited investigation evidence to the hosted service associated with that sign-in. Use this mode for demo data or evidence approved for that service. [Codex CLI authentication](https://learn.chatgpt.com/docs/auth?surface=cli)
+
+The Incident Service invokes Codex in a temporary working directory with a read-only sandbox and a 60-second deadline. It disables shell commands, web search, and local hooks. Managed workspace policy still applies. It passes the evidence through standard input and accepts only a structured selection. Failed sign-in, timeouts, and unusable responses return HTTP 503. Check the dedicated profile with `login status` if the console cannot generate a report. Keep this sign-in setup on the local demo. A shared deployment needs request limits for the model account. [Codex hooks and managed policy](https://learn.chatgpt.com/docs/hooks#managed-hooks-from-requirementstoml)
+
+### Use a local Ollama model
+
+Run Ollama on loopback with an installed local chat model and cloud features disabled (`OLLAMA_NO_CLOUD=1`). Set `INVESTIGATION_MODEL` to the installed model name. Ollama uses port `11434` by default. Set `INVESTIGATION_OLLAMA_PORT` to override it.
+
+### Evidence and demo verification
+
+Prometheus uses loopback port `9090` by default for either model backend. Set `INVESTIGATION_PROMETHEUS_PORT` to override it.
+
+The service checks up to 25 timeline events and five linked alert episodes. The model receives event types, recognized checkout alert states, allowlisted Orders metric observations, and candidate hypotheses. Incident text, alert annotations, alert fingerprints, and tokens stay out of the prompt. The service keeps evidence IDs and proposed actions out of the Codex request. It validates the model's choice against the evidence and returns server-defined wording. Prometheus observations cover checkouts on one Orders scrape target. They are evaluated at request time for an open incident or at resolution time for a resolved incident.
+
+For a live acceptance check, start the local checkout and [monitoring stack](../monitoring/README.md). Stop the demo Payments Service and submit a checkout. While checkout is still pending, declare an incident from the acknowledged `OrdersCheckoutStalled` alert and select **Investigate incident**. Check that the report cites the stall and describes the checkout symptom. If it cites the pending-age metric, verify the value in Prometheus. The report should leave the root cause unverified and suggest a check such as inspecting the checkout step and verifying Payments reachability at authorization. Restore Payments and verify order completion through the demo workflow.
+
 ## Run integration tests
 
 Use disposable MySQL schemas for Incident and Alert. Start the Alert Service against its test schema. In the Incident test terminal, set `INCIDENTS_TEST_DB_URL` and `INCIDENTS_TEST_ALERTS_URL`, then provide `INCIDENTS_DB_USER` and `INCIDENTS_DB_PASSWORD`. Set `INCIDENT_TEST_ACCESS_TOKEN` to a fresh commander access token from the realm used by both services and run `mvn test`. Enter the token through a secure input prompt and clear the environment variable after the run. The suite creates fixture incidents and alert episodes in the test schemas. Maven skips the MySQL suite when a test URL or token is absent.

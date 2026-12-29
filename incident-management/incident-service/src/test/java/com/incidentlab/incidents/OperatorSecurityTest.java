@@ -1,8 +1,10 @@
 package com.incidentlab.incidents;
 
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.servlet.Filter;
 import java.util.List;
 import org.junit.jupiter.api.BeforeEach;
@@ -11,6 +13,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Import;
+import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.security.oauth2.jwt.JwtDecoder;
@@ -48,11 +51,33 @@ class OperatorSecurityTest {
         mvc.perform(put(decision).header("Authorization", "Bearer incident-commander")).andExpect(status().isOk());
     }
 
+    @Test
+    void investigationRequiresAnIncidentRole() throws Exception {
+        var path = "/incidents/285081a9-43d4-4e08-aabd-a83a39ae891c/investigation";
+        mvc.perform(post(path)).andExpect(status().isUnauthorized());
+        mvc.perform(post(path).header("Authorization", "Bearer unrelated")).andExpect(status().isForbidden());
+        mvc.perform(post(path).header("Authorization", "Bearer incident-operator"))
+                .andExpect(status().isServiceUnavailable());
+        mvc.perform(post(path).header("Authorization", "Bearer incident-commander"))
+                .andExpect(status().isServiceUnavailable());
+    }
+
     @Configuration(proxyBeanMethods = false)
     @EnableWebMvc
     @EnableWebSecurity
-    @Import({OperatorSecurity.class, Routes.class})
+    @Import({OperatorSecurity.class, IncidentController.class, Routes.class})
     static class TestConfig {
+        @Bean
+        InvestigationAgent investigationAgent() {
+            var sources = new InvestigationSources(new ObjectMapper(), "", 11434, 9090, new CodexInvestigation("", ""));
+            return new InvestigationAgent(null, null, sources);
+        }
+
+        @Bean
+        IncidentService incidentService() {
+            return new IncidentService(null, null, new DataSourceTransactionManager());
+        }
+
         @Bean
         JwtDecoder jwtDecoder() {
             return role -> Jwt.withTokenValue(role)

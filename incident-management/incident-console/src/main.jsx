@@ -209,6 +209,54 @@ function Recommendation({ path, open, commander, actions, revision }) {
   </section>
 }
 
+function Investigation({ path }) {
+  const [result, setResult] = useState({})
+  const activeRequest = useRef(null)
+  useEffect(() => () => activeRequest.current?.abort(), [])
+
+  async function investigate() {
+    if (activeRequest.current) return
+    const controller = new AbortController()
+    activeRequest.current = controller
+    setResult({ loading: true })
+    try {
+      const data = await request(`${path}/investigation`, { method: 'POST', signal: controller.signal })
+      if (!controller.signal.aborted) setResult({ data })
+    } catch (error) {
+      if (!controller.signal.aborted) setResult({ error })
+    } finally {
+      activeRequest.current = null
+    }
+  }
+
+  const { data, error, loading } = result
+  return <section className="detail-section">
+    <h3>Investigation</h3>
+    <button disabled={loading} onClick={investigate}>{data ? 'Investigate again' : 'Investigate incident'}</button>
+    {loading && <p role="status">Checking incident evidence…</p>}
+    <ErrorNote error={error} />
+    {data && <>
+      <p>{data.hypothesis}</p>
+      <p><strong>Suggested check</strong> {data.nextAction}</p>
+      <p className="muted">Investigated {time(data.generatedAt)}</p>
+      <details open={data.citations.length > 0}>
+        <summary>Evidence ({data.evidence.length})</summary>
+        <ul>
+          {data.evidence.map(entry => <li key={entry.id}>
+            {data.citations.includes(entry.id) && <strong>Cited </strong>}
+            {entry.id} · {entry.observation} · {time(entry.at)}
+            {entry.alert && <> · {entry.alert.fingerprint}</>}
+          </li>)}
+        </ul>
+      </details>
+      <details open>
+        <summary>Limitations</summary>
+        <ul>{data.limitations.map(gap => <li key={gap}>{gap}</li>)}</ul>
+      </details>
+    </>}
+  </section>
+}
+
 function IncidentDetails({ id, revision, actions, commander }) {
   const path = incidentPath(id)
   const load = useCallback(signal => request(path, { signal }), [path])
@@ -237,6 +285,7 @@ function IncidentDetails({ id, revision, actions, commander }) {
       </div>
     </div> : <button disabled={actions.locked} onClick={() => setConfirming(true)}>Resolve incident</button>)}
     <Recommendation {...{ path, open, commander, actions, revision }} />
+    <Investigation path={path} />
     <Timeline path={path} revision={revision} />
   </>
 }

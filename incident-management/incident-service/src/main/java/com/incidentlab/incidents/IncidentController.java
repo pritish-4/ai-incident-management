@@ -35,9 +35,11 @@ import org.springframework.web.method.annotation.MethodArgumentTypeMismatchExcep
 @RestController
 class IncidentController {
     private final IncidentService incidents;
+    private final InvestigationAgent investigation;
 
-    IncidentController(IncidentService incidents) {
+    IncidentController(IncidentService incidents, InvestigationAgent investigation) {
         this.incidents = incidents;
+        this.investigation = investigation;
     }
 
     @PostMapping("/incidents")
@@ -58,6 +60,16 @@ class IncidentController {
     @GetMapping("/incidents/{incidentId}")
     ResponseEntity<Incident> get(@PathVariable UUID incidentId) {
         return response(incidents.get(incidentId));
+    }
+
+    @PostMapping("/incidents/{incidentId}/investigation")
+    ResponseEntity<InvestigationAgent.Report> investigate(@PathVariable UUID incidentId) {
+        return response(investigation.investigate(incidentId));
+    }
+
+    @ExceptionHandler(InvestigationAgent.Unavailable.class)
+    ProblemDetail investigationUnavailable(InvestigationAgent.Unavailable unavailable) {
+        return problem(HttpStatus.SERVICE_UNAVAILABLE, unavailable.getMessage());
     }
 
     @GetMapping("/incidents/{incidentId}/alerts")
